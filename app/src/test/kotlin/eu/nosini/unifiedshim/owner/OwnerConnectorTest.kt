@@ -256,4 +256,99 @@ class OwnerConnectorTest {
         assertTrue(OwnerConnector.register(app, "app"))
         assertEquals(original, lastRegistration().getStringExtra("token"))
     }
+
+    @Test fun burstSharesSessionsAndCommitsEachAckBeforeSendingTheNextPush() {
+        installTestSigner()
+        val store = OwnerStore.get(app)
+        val bound = CompletableFuture<Int>()
+        val sessions = AtomicInteger()
+        val received = ConcurrentLinkedQueue<Int>()
+        val release = CountDownLatch(1)
+        val completed = CountDownLatch(50)
+        val previousStillQueued = AtomicInteger()
+        var last: Long? = null
+        val server = LoopbackServer(
+            app, candidates = { listOf(0) },
+            onFrame = { frame, link ->
+                when (frame.type) {
+                    Protocol.HELLO -> {
+                        sessions.incrementAndGet()
+                        acceptHello(frame, link, "OWNER")
+                        link.send(Protocol.registrations(listOf("burst"), emptyList()))
+                    }
+                    Protocol.PUSH -> {
+                        val push = Protocol.parsePush(frame)
+                        if (last?.let { store.pendingPush(it) } != null) previousStillQueued.incrementAndGet()
+                        last = push.msgId
+                        received.add(push.payload.single().toInt())
+                        release.await(5, TimeUnit.SECONDS)
+                        link.send(Protocol.pushAck(push.msgId))
+                    }
+                }
+            },
+            onLink = {}, onLinkClosed = {}, onBound = { bound.complete(it) },
+        )
+        server.start()
+        try {
+            store.bindPort("burst", bound.get(5, TimeUnit.SECONDS))
+            OwnerConnector.select(app, ntfy)
+            OwnerConnector.register(app, "burst")
+            val token = lastRegistration().getStringExtra("token")
+            val receiver = OwnerPushReceiver()
+            repeat(50) { index ->
+                val message = Intent(Actions.ACTION_MESSAGE)
+                    .putExtra("token", token)
+                    .putExtra("bytesMessage", byteArrayOf(index.toByte()))
+                receiver.dispatch(app, message).thenRun {
+                    completed.countDown()
+                }
+            }
+            release.countDown()
+            assertTrue(completed.await(10, TimeUnit.SECONDS))
+            assertEquals((0..49).toList(), received.toList())
+            assertTrue("opened ${sessions.get()} sessions", sessions.get() in 1..2)
+            assertEquals(0, previousStillQueued.get())
+            assertTrue(store.pendingIds().isEmpty())
+        } finally {
+            release.countDown()
+            server.stop()
+        }
+    }
+
+    @Test fun repeatedDisconnectsKeepTheSamePushUntilAcknowledged() {
+        installTestSigner()
+        val store = OwnerStore.get(app)
+        val bound = CompletableFuture<Int>()
+        val ids = ConcurrentLinkedQueue<Long>()
+        val server = LoopbackServer(
+            app, candidates = { listOf(0) },
+            onFrame = { frame, link ->
+                when (frame.type) {
+                    Protocol.HELLO -> {
+                        acceptHello(frame, link, "OWNER")
+                        link.send(Protocol.registrations(listOf("retry"), emptyList()))
+                    }
+                    Protocol.PUSH -> {
+                        val id = Protocol.parsePush(frame).msgId
+                        ids.add(id)
+                        if (ids.size <= 5) link.close() else link.send(Protocol.pushAck(id))
+                    }
+                }
+            },
+            onLink = {}, onLinkClosed = {}, onBound = { bound.complete(it) },
+        )
+        server.start()
+        try {
+            val port = bound.get(5, TimeUnit.SECONDS)
+            store.bindPort("retry", port)
+            OwnerBridge.deliver(app, "retry", byteArrayOf(1)).get(3, TimeUnit.SECONDS)
+            repeat(4) { OwnerBridge.reconcilePort(app, port) }
+            val id = store.pendingIds().single()
+            OwnerBridge.reconcilePort(app, port)
+            assertTrue(store.pendingIds().isEmpty())
+            assertEquals(List(6) { id }, ids.toList())
+        } finally {
+            server.stop()
+        }
+    }
 }

@@ -1,70 +1,82 @@
 package eu.nosini.unifiedshim.owner
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import eu.nosini.unifiedshim.common.Logx
 import eu.nosini.unifiedshim.distributor.UnifiedPush
 import org.unifiedpush.android.connector.MessagingReceiver
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * Owner-side UnifiedPush connector. Registered with the ntfy app, this is what
- * the ntfy app wakes when a push arrives. The connector maps its internal token
- * back to the *instance* we registered — which is the private side's token — so
- * every callback already carries the right key to forward across the socket.
- *
- * The forwarding work blocks on a localhost round-trip, so we move the connector's
- * dispatch off the main thread with goAsync() while keeping the process alive.
- */
-class OwnerPushReceiver : MessagingReceiver() {
-
+/** Decode connector messages and commit them in arrival order. Neither a slow
+ *  bridge session nor a registration sweep occupies the ingestion worker. */
+class OwnerPushReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val pending = goAsync()
-        Thread {
+        val finished = AtomicBoolean()
+        fun finish() {
+            if (finished.compareAndSet(false, true)) pending.finish()
+        }
+        val deadline = timer.schedule({ finish() }, 8, TimeUnit.SECONDS)
+        val executor = if (intent.action == UnifiedPush.ACTION_MESSAGE) messages else control
+        val work = Runnable {
             try {
-                val worker = Thread {
-                    try {
-                        if (intent.action == UnifiedPush.ACTION_UNREGISTERED) {
-                            OwnerConnector.receiveUnregistered(context, intent)?.let {
-                                OwnerBridge.onUnregistered(context, it)
-                            }
-                        } else {
-                            super.onReceive(context, intent)
-                        }
-                    } catch (e: Exception) {
-                        Logx.e("owner", "receiver error", e)
-                    }
-                }.apply { isDaemon = true }
-                worker.start()
-                // A slow sweep must not hold the broadcast token until the system
-                // kills us; the push itself is already durably enqueued by deliver().
-                worker.join(MAX_WORK_MS)
-                if (worker.isAlive) {
-                    Logx.w("owner", "connector work still running after ${MAX_WORK_MS}ms; finishing broadcast")
+                dispatch(context.applicationContext, intent).whenComplete { _, _ ->
+                    deadline.cancel(false)
+                    finish()
                 }
             } catch (e: Exception) {
                 Logx.e("owner", "receiver error", e)
-            } finally {
-                pending.finish()
+                deadline.cancel(false)
+                finish()
             }
-        }.apply { isDaemon = true }.start()
+        }
+        try {
+            executor.execute(work)
+        } catch (_: RejectedExecutionException) {
+            deadline.cancel(false)
+            Logx.w("owner", "connector queue full, rejecting broadcast without acknowledgement")
+            finish()
+        }
     }
 
-    override fun onMessage(context: Context, message: ByteArray, instance: String) {
-        Logx.i("owner", "ntfy push for instance=$instance ${message.size}B")
-        OwnerBridge.deliver(context, token = instance, payload = message)
-    }
+    internal fun dispatch(context: Context, intent: Intent): CompletableFuture<Unit> {
+        var done = CompletableFuture.completedFuture(Unit)
+        if (intent.action == UnifiedPush.ACTION_UNREGISTERED) {
+            OwnerConnector.receiveUnregistered(context, intent)?.let { OwnerBridge.onUnregistered(context, it) }
+            return done
+        }
+        // Keep per-broadcast state local. The connector maps its internal token
+        // back to the distributor instance before invoking any callback.
+        object : MessagingReceiver() {
+            override fun onMessage(context: Context, message: ByteArray, instance: String) {
+                done = OwnerBridge.deliver(context, instance, message)
+            }
 
-    override fun onNewEndpoint(context: Context, endpoint: String, instance: String) {
-        Logx.i("owner", "ntfy endpoint for instance=$instance")
-        OwnerBridge.onEndpoint(context, token = instance, endpoint = endpoint)
-    }
+            override fun onNewEndpoint(context: Context, endpoint: String, instance: String) {
+                OwnerBridge.onEndpoint(context, instance, endpoint)
+            }
 
-    override fun onRegistrationFailed(context: Context, instance: String) {
-        Logx.w("owner", "ntfy registration failed for instance=$instance")
-        OwnerBridge.registrationFailed(context, token = instance, reason = "INTERNAL_ERROR")
+            override fun onRegistrationFailed(context: Context, instance: String) {
+                OwnerBridge.registrationFailed(context, instance, "INTERNAL_ERROR")
+            }
+        }.onReceive(context, intent)
+        return done
     }
 
     private companion object {
-        const val MAX_WORK_MS = 8_000L
+        fun workers(count: Int, name: String) = ThreadPoolExecutor(
+            count, count, 0, TimeUnit.MILLISECONDS, ArrayBlockingQueue(256),
+            java.util.concurrent.ThreadFactory { Thread(it, name).apply { isDaemon = true } },
+        )
+        val messages = workers(1, "owner-messages")
+        val control = workers(2, "owner-control")
+        val timer = Executors.newSingleThreadScheduledExecutor { Thread(it, "owner-deadline").apply { isDaemon = true } }
     }
 }

@@ -10,6 +10,8 @@ import eu.nosini.unifiedshim.transport.loopback.LoopbackClient
 import eu.nosini.unifiedshim.transport.protocol.Frame
 import eu.nosini.unifiedshim.transport.protocol.Protocol
 import java.security.SecureRandom
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -58,10 +60,58 @@ object OwnerBridge {
 
     private fun portLock(port: Int): Any = portLocks.getOrPut(port) { Any() }
 
-    /** Inbound push from the ntfy app. Durably enqueued first, then flushed. */
-    fun deliver(context: Context, token: String, payload: ByteArray) {
-        if (!OwnerStore.get(context).enqueue(OwnerStore.PendingPush(nextMsgId(), token, payload))) return
-        routeToken(context, token)
+    private val flushWorkers = Executors.newFixedThreadPool(4) { task ->
+        Thread(task, "owner-flush").apply { isDaemon = true }
+    }
+    private class FlushBatch {
+        val tokens = mutableSetOf<String>()
+        val done = CompletableFuture<Unit>()
+    }
+    private val pendingFlushes = mutableMapOf<Int?, FlushBatch>()
+
+    /** Commit before returning. A port has at most one active flush and one
+     *  follow-up batch. Null routes unknown tokens through a shared sweep. */
+    fun deliver(context: Context, token: String, payload: ByteArray): CompletableFuture<Unit> {
+        val store = OwnerStore.get(context)
+        if (!store.enqueue(OwnerStore.PendingPush(nextMsgId(), token, payload))) {
+            return CompletableFuture.completedFuture(Unit)
+        }
+        val port = store.portFor(token)
+        return synchronized(pendingFlushes) {
+            val batch = pendingFlushes.getOrPut(port) {
+                flushWorkers.execute { flushBatch(context.applicationContext, port) }
+                FlushBatch()
+            }
+            batch.tokens.add(token)
+            batch.done
+        }
+    }
+
+    private fun flushBatch(context: Context, port: Int?) {
+        val batch = synchronized(pendingFlushes) {
+            pendingFlushes.put(port, FlushBatch())!!
+        }
+        fun complete() {
+            synchronized(pendingFlushes) {
+                if (pendingFlushes.getValue(port).tokens.isEmpty()) pendingFlushes.remove(port)
+                else flushWorkers.execute { flushBatch(context, port) }
+            }
+            batch.done.complete(Unit)
+        }
+        try {
+            val store = OwnerStore.get(context)
+            if (store.pendingIds(batch.tokens).isNotEmpty()) {
+                val snapshot = port?.let { runSession(context, it, fullReconcile = false) }
+                if (snapshot == null || !snapshot.active.containsAll(batch.tokens)) {
+                    // A directed sweep must not prune unrelated registrations.
+                    reconcileAllPorts(context, expectedToken = batch.tokens.first(), onDone = ::complete)
+                    return
+                }
+            }
+        } catch (e: Exception) {
+            Logx.e("owner", "push flush failed", e)
+        }
+        complete()
     }
 
     /** A (new) endpoint minted by the ntfy app for one of our instances. */
@@ -342,13 +392,17 @@ object OwnerBridge {
             link.send(Protocol.registrationFailed(token, reason))
 
         fun sendPushAndAwait(msgId: Long, token: String, payload: ByteArray): Boolean {
-            if (!link.isOpen) return false
             val latch = CountDownLatch(1)
             ackLatches[msgId] = latch
-            link.send(Protocol.push(msgId, token, payload))
-            val acked = latch.await(ACK_TIMEOUT_MS, TimeUnit.MILLISECONDS) && ackLatches[msgId] == null
-            ackLatches.remove(msgId)
-            return acked
+            try {
+                // Publish before checking isOpen so a concurrent close either
+                // sees this latch or has already made the check fail.
+                if (!link.isOpen) return false
+                link.send(Protocol.push(msgId, token, payload))
+                return latch.await(ACK_TIMEOUT_MS, TimeUnit.MILLISECONDS) && ackLatches[msgId] == null
+            } finally {
+                ackLatches.remove(msgId)
+            }
         }
 
         fun close() = link.close()
