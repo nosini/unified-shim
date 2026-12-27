@@ -18,7 +18,7 @@ import org.json.JSONObject
  * instance the owner hasn't released yet — kept until the owner confirms
  * (`DEPROVISIONED`), because the owner may be asleep when the unregister happens.
  */
-class EndpointStore private constructor(context: Context) {
+class EndpointStore internal constructor(context: Context) {
 
     data class Reg(val token: String, val app: String, val endpoint: String?) {
         val pending get() = endpoint == null
@@ -48,6 +48,16 @@ class EndpointStore private constructor(context: Context) {
             deprovision.remove(token)
             persist()
         }
+    }
+
+    /** A failed registration is retired by the connector. Late failures after
+     *  NEW_ENDPOINT must leave the working endpoint intact. */
+    @Synchronized
+    fun removePending(token: String): Reg? {
+        val reg = byToken[token]?.takeIf { it.pending } ?: return null
+        byToken.remove(token)
+        persist()
+        return reg
     }
 
     /** Bind an endpoint; returns true if it changed (caller should notify the app). */

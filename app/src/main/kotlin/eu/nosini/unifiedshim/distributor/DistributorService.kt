@@ -113,9 +113,6 @@ class DistributorService : Service() {
                         controller.onRegister(token, app)
                     } else {
                         Logx.w("dist", "REGISTER token=$token has no resolvable app package")
-                        // A previously seen registration still gives us a target for
-                        // the spec-mandated failure reply.
-                        controller.onRegistrationFailed(token, "INTERNAL_ERROR")
                     }
                 }
             }

@@ -1,11 +1,13 @@
 package eu.nosini.unifiedshim.distributor
 
 import eu.nosini.unifiedshim.transport.BridgeLink
+import eu.nosini.unifiedshim.transport.protocol.Protocol
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -13,7 +15,7 @@ import java.io.DataOutputStream
 @RunWith(RobolectricTestRunner::class)
 class DistributorControllerTest {
     private val app = RuntimeEnvironment.getApplication()
-    private val store = EndpointStore.get(app)
+    private val store = EndpointStore(app)
     private var nudges = 0
     private val controller = DistributorController(store, AppMessenger(app)) { nudges++ }
     private val output = ByteArrayOutputStream()
@@ -33,5 +35,23 @@ class DistributorControllerTest {
         assertEquals(0, nudges)
         link.close()
         assertEquals(1, nudges)
+    }
+
+    @Test fun failureRetiresOnlyPendingTokensAndRepliesOnce() {
+        controller.onRegister("pending", "test.app")
+        controller.onRegister("live", "test.app")
+        store.setEndpoint("live", "https://example.org/push")
+        controller.onOwnerLinkReady(link)
+        for (token in listOf("pending", "pending", "live", "missing")) {
+            controller.onFrame(Protocol.registrationFailed(token, "NETWORK"), link)
+        }
+        assertNull(store.byToken("pending"))
+        assertEquals(listOf("live"), store.activeTokens())
+        assertEquals("https://example.org/push", store.byToken("live")?.endpoint)
+        assertTrue(store.deprovisionTokens().isEmpty())
+        val reply = shadowOf(app).broadcastIntents.single { it.action == UnifiedPush.ACTION_REGISTRATION_FAILED }
+        assertEquals("test.app", reply.`package`)
+        assertEquals("pending", reply.getStringExtra(UnifiedPush.EXTRA_TOKEN))
+        assertEquals("NETWORK", reply.getStringExtra(UnifiedPush.EXTRA_REASON))
     }
 }

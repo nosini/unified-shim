@@ -113,22 +113,11 @@ class DistributorController(
         }
     }
 
-    /** The ntfy app could not provision this token; relay the failure to the app. */
-    fun onRegistrationFailed(token: String, reason: String = "INTERNAL_ERROR") {
-        val reg = store.byToken(token)
-        if (reg == null) {
-            Logx.w("dist", "registration failed for unknown token=$token")
-            return
-        }
-        messenger.registrationFailed(reg.app, token, reason)
-    }
-
     private fun handleRegistrationFailed(frame: Frame) {
         val o = Protocol.parseJson(frame)
-        onRegistrationFailed(
-            token = o.getString("token"),
-            reason = o.optString("reason", "INTERNAL_ERROR"),
-        )
+        val token = o.getString("token")
+        val reg = store.removePending(token) ?: return
+        messenger.registrationFailed(reg.app, token, o.optString("reason", "INTERNAL_ERROR"))
     }
 
     private fun handleDeprovisioned(token: String) {
