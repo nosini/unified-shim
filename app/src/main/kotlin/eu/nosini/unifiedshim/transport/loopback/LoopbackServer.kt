@@ -5,6 +5,7 @@ import eu.nosini.unifiedshim.common.Logx
 import eu.nosini.unifiedshim.transport.Auth
 import eu.nosini.unifiedshim.transport.BridgeLink
 import eu.nosini.unifiedshim.transport.protocol.Frame
+import eu.nosini.unifiedshim.transport.withIoDeadline
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -119,7 +120,10 @@ class LoopbackServer(
             val input = DataInputStream(BufferedInputStream(sock.getInputStream()))
             val output = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
             sock.soTimeout = AUTH_TIMEOUT
-            if (!Auth.serverHandshake(context, input, output)) {
+            val accepted = sock.withIoDeadline(AUTH_TIMEOUT) {
+                Auth.serverHandshake(context, input, output)
+            }
+            if (!accepted) {
                 Logx.w("server", "peer failed auth from ${sock.inetAddress?.hostAddress}")
                 return
             }

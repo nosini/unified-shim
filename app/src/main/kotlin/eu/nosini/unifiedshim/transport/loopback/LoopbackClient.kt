@@ -7,6 +7,7 @@ import eu.nosini.unifiedshim.common.Logx
 import eu.nosini.unifiedshim.transport.Auth
 import eu.nosini.unifiedshim.transport.BridgeLink
 import eu.nosini.unifiedshim.transport.protocol.Frame
+import eu.nosini.unifiedshim.transport.withIoDeadline
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -17,7 +18,7 @@ import java.net.Socket
 /**
  * Owner-side one-shot connect to the private listener over TCP loopback.
  * The owner is event-driven, so it opens a connection, does its business, and
- * closes. Peer identity is established by the [Auth] handshake.
+ * closes.
  */
 object LoopbackClient {
 
@@ -35,13 +36,16 @@ object LoopbackClient {
             val input = DataInputStream(BufferedInputStream(sock.getInputStream()))
             val output = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
             sock.soTimeout = AUTH_TIMEOUT
-            if (!Auth.clientHandshake(context, input, output)) {
+            val accepted = sock.withIoDeadline(AUTH_TIMEOUT) {
+                Auth.clientHandshake(context, input, output)
+            }
+            if (!accepted) {
                 Logx.w("client", "auth handshake failed")
                 sock.close()
                 return null
             }
             sock.soTimeout = 0
-            Logx.i("client", "connected + authenticated to 127.0.0.1:$port")
+            Logx.i("client", "handshake completed with 127.0.0.1:$port")
             BridgeLink(input, output, sock, "127.0.0.1:$port", onFrame, onClosed).also { it.start() }
         } catch (e: Exception) {
             Logx.d("client", "connect failed: ${e.message}")

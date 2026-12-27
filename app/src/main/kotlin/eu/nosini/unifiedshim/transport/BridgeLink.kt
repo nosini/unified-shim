@@ -90,7 +90,10 @@ class BridgeLink(
     fun send(frame: Frame) {
         if (closed.get()) return
         try {
-            synchronized(writeLock) { frame.write(output) }
+            synchronized(writeLock) {
+                if (closed.get()) return
+                closeable.withIoDeadline(5_000) { frame.write(output) }
+            }
         } catch (e: Exception) {
             Logx.w("link", "send failed: ${e.message}")
             close()
