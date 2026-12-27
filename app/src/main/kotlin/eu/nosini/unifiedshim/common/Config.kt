@@ -43,10 +43,9 @@ class Config(context: Context) {
             ?.mapNotNull { it.trim().toIntOrNull() }
             ?.filter { it in PORT_RANGE }
             ?.distinct()
-            ?.takeIf { it.isNotEmpty() }
-            ?: listOf(BRIDGE_PORT)
+            .orEmpty()
         set(v) {
-            val clean = v.filter { it in PORT_RANGE }.distinct().ifEmpty { listOf(BRIDGE_PORT) }
+            val clean = v.filter { it in PORT_RANGE }.distinct()
             prefs.edit().putString(KEY_OWNER_PORTS, clean.joinToString(",")).apply()
         }
 
@@ -100,10 +99,8 @@ class Config(context: Context) {
             }
         }
 
-        /** Drop a learned port after repeated failed sweeps. Default scan-range
-         *  candidates are left alone (they are re-probed anyway). */
+        /** Drop a learned port after repeated failed sweeps. */
         fun removeOwnerBridgePort(context: Context, port: Int) {
-            if (port in PORT_SCAN_RANGE) return
             synchronized(ownerPortsLock) {
                 val cfg = Config(context)
                 val current = cfg.ownerBridgePorts

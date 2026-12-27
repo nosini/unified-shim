@@ -63,18 +63,23 @@ object Protocol {
 
     // ---- reconciliation ----
 
-    fun registrations(active: Collection<String>, deprovision: Collection<String>) = json(
+    fun registrations(active: Collection<String>, deprovision: Collection<String>, profileId: String? = null) = json(
         REGISTRATIONS,
         JSONObject()
+            .putOpt("profileId", profileId)
             .put("active", JSONArray(active))
             .put("deprovision", JSONArray(deprovision)),
     )
 
-    class Registrations(val active: List<String>, val deprovision: List<String>)
+    data class Registrations(val active: List<String>, val deprovision: List<String>, val profileId: String?)
 
     fun parseRegistrations(frame: Frame): Registrations {
         val o = parseJson(frame)
-        return Registrations(o.getJSONArray("active").toStringList(), o.getJSONArray("deprovision").toStringList())
+        return Registrations(
+            o.getJSONArray("active").toStringList(),
+            o.getJSONArray("deprovision").toStringList(),
+            (o.opt("profileId") as? String)?.takeIf { it.isNotBlank() },
+        )
     }
 
     fun endpoint(token: String, endpoint: String) =

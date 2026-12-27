@@ -168,14 +168,13 @@ object OwnerBridge {
         val ownerListenerPort = cfg.ownerListenerPort
         val known = cfg.ownerBridgePorts.filter { it != ownerListenerPort }
         val ports = (known + Config.PORT_SCAN_RANGE).distinct() - ownerListenerPort
-        val seen = mutableSetOf<String>()
-        val answered = mutableSetOf<Int>()
+        val prune = batch.any { it.expectedToken == null }
         for (port in ports) {
             val regs = runSession(
                 context, port,
                 connectTimeoutMs = SWEEP_CONNECT_TIMEOUT_MS,
+                prune = prune,
             ) { session, snapshot ->
-                seen += snapshot.active
                 for (request in batch) {
                     if (request.expectedToken == null || request.expectedToken in snapshot.active) {
                         request.block(session)
@@ -183,28 +182,14 @@ object OwnerBridge {
                 }
             }
             if (regs != null) {
-                answered.add(port)
                 sweepFailures.remove(port)
-            } else if (port !in Config.PORT_SCAN_RANGE) {
+            } else if (port in known) {
                 val failures = (sweepFailures[port] ?: 0) + 1
                 sweepFailures[port] = failures
                 if (failures >= SWEEP_PRUNE_AFTER) {
                     Config.removeOwnerBridgePort(context, port)
                     sweepFailures.remove(port)
                     Logx.i("owner", "pruned unreachable distributor port :$port after $failures sweeps")
-                }
-            }
-        }
-        // Only prune a stale token when every known port answered AND the port it
-        // was bound to answered without it; a locked/stopped profile's tokens (bound
-        // to a port that did not answer) are never dropped.
-        if (batch.any { it.expectedToken == null } && known.isNotEmpty() && known.all { it in answered }) {
-            val store = OwnerStore.get(context)
-            for (token in store.knownTokens()) {
-                val owner = store.portFor(token) ?: continue
-                if (owner in answered && token !in seen) {
-                    Logx.i("owner", "pruning token=$token: absent from every distributor snapshot")
-                    unregisterToken(context, token)
                 }
             }
         }
@@ -220,6 +205,7 @@ object OwnerBridge {
         port: Int,
         expectedToken: String? = null,
         fullReconcile: Boolean = true,
+        prune: Boolean = false,
         connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
         block: (Session, Protocol.Registrations) -> Unit = { _, _ -> },
     ): Protocol.Registrations? = synchronized(portLock(port)) {
@@ -230,12 +216,25 @@ object OwnerBridge {
         Config.addOwnerBridgePort(context, port)
         try {
             val gotSnapshot = session.regsLatch.await(REGS_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-            val regs = if (gotSnapshot) session.registrations else null
-            if (regs == null) {
+            val snapshot = if (gotSnapshot) session.registrations else null
+            if (snapshot == null) {
                 Logx.w("owner", "no registration snapshot from :$port within ${REGS_TIMEOUT_MS}ms; skipping this session")
                 return@synchronized null
             }
+            val store = OwnerStore.get(context)
+            val profile = snapshot.profileId
+            val regs = snapshot.copy(
+                active = snapshot.active.filter { store.belongsTo(it, profile) },
+                deprovision = snapshot.deprovision.filter { store.belongsTo(it, profile) },
+            )
             if (fullReconcile) applyReconcile(context, session, port, regs)
+            // Prune under the session lock. Another profile may be offline or
+            // listening on this profile's previous port.
+            if (prune && profile != null) {
+                for (token in store.tokensFor(profile) - regs.active.toSet()) {
+                    unregisterToken(context, token)
+                }
+            }
             // Ground truth for what THIS distributor owns is its snapshot, not the
             // token→port map — so flush only tokens in regs.active.
             flushOutbox(context, session, regs.active.toSet())
@@ -273,7 +272,7 @@ object OwnerBridge {
         for (token in regs.active) {
             // Bind the token to the port that owns it (covers both already-known and
             // newly registered tokens) so the outbox flush routes it correctly.
-            store.bindPort(token, port)
+            store.bindPort(token, port, regs.profileId)
             val endpoint = store.endpointFor(token)
             if (endpoint != null) {
                 session.sendEndpoint(token, endpoint)

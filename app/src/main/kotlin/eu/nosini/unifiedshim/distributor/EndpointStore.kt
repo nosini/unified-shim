@@ -27,6 +27,13 @@ class EndpointStore internal constructor(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences("unifiedshim_endpoints", Context.MODE_PRIVATE)
 
+    // Created on the bridge reader thread before the first snapshot leaves this profile.
+    private val profileId by lazy {
+        prefs.getString("profileId", null) ?: java.util.UUID.randomUUID().toString().also {
+            check(prefs.edit().putString("profileId", it).commit())
+        }
+    }
+
     private val byToken = HashMap<String, Reg>()
     private val deprovision = LinkedHashSet<String>()
 
@@ -35,7 +42,7 @@ class EndpointStore internal constructor(context: Context) {
     }
 
     @Synchronized fun byToken(token: String): Reg? = byToken[token]
-    @Synchronized fun snapshot() = Protocol.registrations(byToken.keys, deprovision)
+    @Synchronized fun snapshot() = Protocol.registrations(byToken.keys, deprovision, profileId)
     @Synchronized fun all(): List<Reg> = byToken.values.toList()
     @Synchronized fun activeTokens(): List<String> = byToken.keys.toList()
     @Synchronized fun deprovisionTokens(): List<String> = deprovision.toList()

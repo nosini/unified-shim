@@ -35,6 +35,7 @@ class OwnerStore private constructor(context: Context) {
 
     private val endpoints = HashMap<String, String>()
     private val ports = HashMap<String, Int>()
+    private val profiles = HashMap<String, String>()
     private val pending = ArrayDeque<PendingPush>()
 
     init {
@@ -50,15 +51,17 @@ class OwnerStore private constructor(context: Context) {
     /** Which distributor port owns this token, if we've seen it in a snapshot. */
     @Synchronized fun portFor(token: String): Int? = ports[token]
 
-    /** Bind a token to the port whose snapshot it appeared in. A token seen on a
-     *  different port than before is astronomically unlikely (UUID tokens) — warn
-     *  and rebind. */
+    /** Ports are routing hints. Only an identified profile can disown a token. */
+    @Synchronized fun tokensFor(profileId: String) = profiles.filterValues { it == profileId }.keys
+
+    @Synchronized fun belongsTo(token: String, profileId: String?) =
+        profiles[token]?.let { it == profileId } ?: true
+
     @Synchronized
-    fun bindPort(token: String, port: Int) {
-        val existing = ports[token]
-        if (existing == port) return
-        if (existing != null) Logx.w("store", "token=$token remapped port $existing -> $port")
+    fun bindPort(token: String, port: Int, profileId: String? = null) {
+        if (ports[token] == port && profiles[token] == profileId) return
         ports[token] = port
+        if (profileId != null) profiles[token] = profileId
         persistPorts()
     }
 
@@ -82,6 +85,7 @@ class OwnerStore private constructor(context: Context) {
     @Synchronized
     fun forget(token: String) {
         val endpointsChanged = endpoints.remove(token) != null
+        profiles.remove(token)
         val portsChanged = ports.remove(token) != null
         val pendingChanged = pending.removeAll { it.token == token }
         if (endpointsChanged) persistEndpoints()
@@ -132,7 +136,8 @@ class OwnerStore private constructor(context: Context) {
     private fun persistPorts() {
         val prt = JSONObject()
         ports.forEach { (k, v) -> prt.put(k, v) }
-        prefs.edit().putString("ports", prt.toString()).apply()
+        prefs.edit().putString("ports", prt.toString())
+            .putString("profiles", JSONObject(profiles).toString()).apply()
     }
 
     private fun persistPending() {
@@ -158,6 +163,10 @@ class OwnerStore private constructor(context: Context) {
             prefs.getString("ports", null)?.let { raw ->
                 val o = JSONObject(raw)
                 for (k in o.keys()) ports[k] = o.getInt(k)
+            }
+            prefs.getString("profiles", null)?.let { raw ->
+                val o = JSONObject(raw)
+                for (k in o.keys()) if (k in ports) profiles[k] = o.getString(k)
             }
             prefs.getString("pending", null)?.let { raw ->
                 val arr = JSONArray(raw)

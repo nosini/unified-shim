@@ -26,6 +26,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 class OwnerConnectorTest {
@@ -171,6 +172,53 @@ class OwnerConnectorTest {
             assertTrue(closed.await(5, TimeUnit.SECONDS))
             assertEquals(listOf(2, 3), completedAt.toList())
             assertEquals(listOf("alpha", "beta"), failures.sorted())
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test fun distributorKeepsItsIdAcrossRestarts() {
+        val id = Protocol.parseRegistrations(EndpointStore(app).snapshot()).profileId
+        assertNotNull(id)
+        assertEquals(id, Protocol.parseRegistrations(EndpointStore(app).snapshot()).profileId)
+    }
+
+    @Test fun onlyTheSameProfileCanPruneItsMissingTokens() {
+        installTestSigner()
+        val bound = CompletableFuture<Int>()
+        val snapshot = AtomicReference(
+            Protocol.registrations(listOf("private"), emptyList()),
+        )
+        val server = LoopbackServer(
+            app, candidates = { listOf(0) },
+            onFrame = { frame, link ->
+                if (frame.type == Protocol.HELLO && acceptHello(frame, link, "OWNER")) {
+                    link.send(snapshot.get())
+                }
+            },
+            onLink = {}, onLinkClosed = {}, onBound = { bound.complete(it) },
+        )
+        server.start()
+        try {
+            val port = bound.get(5, TimeUnit.SECONDS)
+            val cfg = Config(app)
+            val owner = OwnerStore.get(app)
+            fun sweep(profile: String?, vararg tokens: String) {
+                snapshot.set(Protocol.registrations(tokens.toList(), emptyList(), profile))
+                OwnerBridge.reconcile(app)
+            }
+            cfg.ownerBridgePorts = listOf(port)
+            sweep("private-space", "private")
+            owner.enqueue(OwnerStore.PendingPush(42, "private", byteArrayOf(1)))
+            sweep("work")
+            assertEquals(port, owner.portFor("private"))
+            assertEquals(42L, owner.peekPending().single().msgId)
+            sweep(null)
+            assertEquals(port, owner.portFor("private"))
+            cfg.ownerBridgePorts = listOf(Config.BRIDGE_PORT, port)
+            sweep("private-space")
+            assertNull(owner.portFor("private"))
+            assertTrue(owner.peekPending().isEmpty())
         } finally {
             server.stop()
         }

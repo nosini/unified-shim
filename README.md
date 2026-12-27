@@ -124,7 +124,7 @@ Frame: `[int32 length][byte type][body]`. Control/handshake bodies are UTF-8 JSO
 | Type | Dir | Body |
 |------|-----|------|
 | `HELLO` 0x01 / `HELLO_ACK` 0x02 | owner→priv / priv→owner | JSON version+role handshake |
-| `REGISTRATIONS` 0x10 | priv→owner (on connect) | JSON `{active:[token…], deprovision:[token…]}` |
+| `REGISTRATIONS` 0x10 | priv→owner (on connect) | JSON `{profileId, active:[token…], deprovision:[token…]}` |
 | `ENDPOINT` 0x11 | owner→priv | JSON `{token, endpoint}` |
 | `DEPROVISIONED` 0x12 | owner→priv | JSON `{token}` |
 | `PUSH` 0x20 | owner→priv | `[int64 msgId][int16 tokenLen][token][payload]` |
@@ -162,8 +162,13 @@ default `28472`; the kernel is the arbiter and the pieces below resolve it:
   owner's full reconcile also **scans the default range**: it sweeps its learned
   ports plus `PORT_SCAN_RANGE` (excluding its own listener port so it never dials
   itself). Dead ports fast-fail on connect (loopback refusal is immediate) and are
-  skipped. A port whose handshake succeeds is learned; stale learned ports (a
-  distributor that moved) are never pruned — they just fast-fail each sweep.
+  skipped. A port whose handshake succeeds is learned; a learned port is forgotten
+  after five unanswered sweeps. The default range is always scanned.
+- **Profile identity.** Each installation stores a random profile ID. A full
+  sync removes stale registrations only when their own profile answers without
+  them. Reusing a locked profile’s port leaves its queue intact. Older snapshots
+  without an ID cannot trigger pruning. The ID is public and provides no
+  authentication.
 - **Routing + flush safety.** The owner routes strictly by token: it learns
   `token → port` from whichever port's `REGISTRATIONS` snapshot a token appears in.
   With auto-assigned ports a remembered port could in principle be re-occupied by a
@@ -212,7 +217,7 @@ indistinguishable from manual mode (every nudge is best-effort and swallowed).
 The owner **auto-learns distributor ports**: a nudged port (or one discovered by the
 [scan fallback](#port-auto-discovery)) is added to the learned set once the owner
 completes a handshake with the distributor on it — no owner-side port config. Learned
-ports outside the scan range are dropped after 5 sweeps without an answer. The
+ports are dropped after 5 sweeps without an answer. The
 read-modify-write is centralized in `Config` under a single lock.
 
 Setup: tap **Auto-provision listener: OFF** to turn it **ON** (OWNER screen). The
