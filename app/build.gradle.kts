@@ -31,7 +31,7 @@ android {
 
     signingConfigs {
         // Self-signed key for sideloading. Both profiles must run the same
-        // release-signed APK — the cross-profile auth handshake is keyed by the
+        // release-signed APK — the cross-profile auth handshake includes the
         // signing certificate, so debug- and release-signed copies won't pair.
         // CI passes the key through SIGNING_* environment variables; local builds
         // read the gitignored keystore.properties, with environment variables

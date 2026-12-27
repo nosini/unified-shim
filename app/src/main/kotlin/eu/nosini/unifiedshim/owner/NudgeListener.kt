@@ -1,11 +1,12 @@
 package eu.nosini.unifiedshim.owner
 
-import eu.nosini.unifiedshim.common.BridgeStatus
 import android.content.Context
+import eu.nosini.unifiedshim.common.BridgeStatus
 import eu.nosini.unifiedshim.common.Config
 import eu.nosini.unifiedshim.common.Logx
 import eu.nosini.unifiedshim.role.Role
 import eu.nosini.unifiedshim.transport.BridgeLink
+import eu.nosini.unifiedshim.transport.Listener
 import eu.nosini.unifiedshim.transport.acceptHello
 import eu.nosini.unifiedshim.transport.loopback.LoopbackServer
 import eu.nosini.unifiedshim.transport.protocol.Frame
@@ -65,6 +66,7 @@ object NudgeListener {
         val port = Config(context).ownerListenerPort
         Logx.i("ownerL", "binding nudge listener on :$port")
         server = LoopbackServer(
+            listener = Listener.NUDGE,
             context = context,
             candidates = { listOf(port) },
             onBound = { listening = true; BridgeStatus.changed() },

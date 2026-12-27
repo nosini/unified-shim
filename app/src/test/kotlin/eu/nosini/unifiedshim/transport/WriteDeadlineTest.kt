@@ -24,6 +24,7 @@ class WriteDeadlineTest {
                 client.sendBufferSize = 1024
                 listener.accept().use {
                     val link = BridgeLink(
+                        SessionKeys(ByteArray(32), ByteArray(32) { 1 }) { true },
                         DataInputStream(client.getInputStream()), DataOutputStream(client.getOutputStream()),
                         client, "test", { _, _ -> }, {},
                     )

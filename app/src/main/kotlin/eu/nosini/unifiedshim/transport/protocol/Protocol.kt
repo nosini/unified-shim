@@ -27,7 +27,7 @@ import java.nio.charset.StandardCharsets
  * RFC 8291 (aes128gcm) Web Push payloads.
  */
 object Protocol {
-    const val VERSION = 3
+    const val VERSION = 4
     // Leave room for extras and concurrent transactions in the shared Binder buffer.
     const val MAX_PAYLOAD_BYTES = 64 * 1024
 

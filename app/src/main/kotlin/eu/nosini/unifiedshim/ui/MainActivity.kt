@@ -1,6 +1,5 @@
 package eu.nosini.unifiedshim.ui
 
-import eu.nosini.unifiedshim.common.BridgeStatus
 import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
@@ -18,32 +17,37 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import eu.nosini.unifiedshim.App
+import eu.nosini.unifiedshim.R
+import eu.nosini.unifiedshim.common.BridgeStatus
 import eu.nosini.unifiedshim.common.Config
 import eu.nosini.unifiedshim.common.Logx
 import eu.nosini.unifiedshim.distributor.DistributorService
 import eu.nosini.unifiedshim.distributor.EndpointStore
+import eu.nosini.unifiedshim.distributor.OwnerNudger
 import eu.nosini.unifiedshim.owner.NudgeListener
-import eu.nosini.unifiedshim.owner.OwnerConnector
 import eu.nosini.unifiedshim.owner.OwnerBridge
+import eu.nosini.unifiedshim.owner.OwnerConnector
 import eu.nosini.unifiedshim.owner.OwnerListenerService
 import eu.nosini.unifiedshim.owner.OwnerStore
 import eu.nosini.unifiedshim.role.Role
 import eu.nosini.unifiedshim.role.RoleDetector
 import eu.nosini.unifiedshim.role.ServiceLauncher
-import org.unifiedpush.android.connector.UnifiedPush
+import eu.nosini.unifiedshim.transport.Pairing
 import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
+import org.unifiedpush.android.connector.UnifiedPush
 
 /**
  * Status + control screen. Built in code to avoid layout resources. The owner
  * screen is where the user selects the ntfy app as distributor and triggers the
  * manual sync that provisions newly added accounts. A distributor profile (private
- * space or work profile) uses it to start the service and pick its bridge port.
+ * space or work profile) uses it to start the service and pair with the owner.
  */
 class MainActivity : Activity() {
 
     private lateinit var status: TextView
     private lateinit var controls: LinearLayout
+    private lateinit var pairingButton: Button
     private var queueStatus = "Checking push queue…"
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -76,6 +80,8 @@ class MainActivity : Activity() {
         status = TextView(this)
         controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
+        pairingButton = Button(this)
+        root.addView(pairingButton)
         root.addView(status)
         root.addView(divider())
         root.addView(controls)
@@ -150,6 +156,14 @@ class MainActivity : Activity() {
         controls.removeAllViews()
         status.text = buildStatus(role)
 
+        val pairing = PairingDialogs(this) {
+            refresh()
+            if (role == Role.OWNER) syncOwner() else OwnerNudger.schedule(this)
+        }
+        pairingButton.text = getString(if (role == Role.OWNER) R.string.show_code else R.string.enter_code)
+        pairingButton.setOnClickListener {
+            if (role == Role.OWNER) pairing.showCode() else pairing.enterCode()
+        }
         controls.addView(roleButton())
 
         when (role) {
@@ -215,6 +229,12 @@ class MainActivity : Activity() {
 
     private fun buildStatus(role: Role): String = buildString {
         appendLine("Role: $role")
+        if (Pairing(this@MainActivity).code == null) {
+            appendLine(if (role == Role.OWNER) "Pairing required. Tap Show pairing code."
+                else "Pairing required. Enter the code from the owner profile.")
+        } else {
+            appendLine("Pairing code saved")
+        }
         appendLine("UID: ${Process.myUid()} (appId=${Process.myUid() % 100_000}, user=${Process.myUid() / 100_000})")
         // Android 17 (API 37) gates cross-profile loopback behind INTERACT_ACROSS_USERS.
         if (Build.VERSION.SDK_INT >= 37) {
@@ -278,6 +298,7 @@ class MainActivity : Activity() {
     }
 
     private fun syncOwner() {
+        if (Pairing(this).code == null) return
         val appContext = applicationContext
         val activity = WeakReference(this)
         Thread {

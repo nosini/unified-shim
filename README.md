@@ -15,17 +15,17 @@ The instances talk over **TCP loopback** (default `127.0.0.1:28472`) across the
 device's shared network namespace. Each distributor automatically selects a
 [distinct port](#port-auto-discovery).
 
-> **Trust requirement.** Any app that can reach the bridge can impersonate
-> either side. Use UnifiedShim only where those apps are trusted. Web Push
-> encryption protects the payload but leaves registration and delivery exposed.
-> See [Bridge protocol](#bridge-protocol).
+> **Pair once after installation or upgrade.** Tap **Show pairing code** in
+> the owner profile, then **Enter pairing code** in each trusted distributor
+> profile. Keep this code secret. Anyone with it can impersonate either side.
+> See [Pairing](#pairing).
 
 > Abstract-namespace unix sockets were the first choice but are **SELinux-blocked
 > cross-profile** (the MLS category pair encodes the userId, so `untrusted_app` in
 > one profile can't `connectto` another's unix socket — verified by an `avc:
 > denied { connectto } … tclass=unix_stream_socket` on-device). Loopback TCP isn't
 > subject to that per-peer MAC, so it crosses the shared netns. The cost is losing
-> `SO_PEERCRED`, replaced by the cert-keyed handshake (see `transport/Auth.kt`).
+> `SO_PEERCRED`, replaced by the pairing handshake (see `transport/Auth.kt`).
 
 The point: keep push working in the distributor profile **without any persistent
 radio connection there**. The owner profile already runs the ntfy app (its radio +
@@ -46,7 +46,7 @@ OwnerPushReceiver (our connector, woken on demand)    DistributorController
    │ OwnerBridge: one-shot loopback connect           EndpointStore
    │             (one per distributor port,           AppMessenger ─► UP broadcasts
    │              routed strictly by token)
-   └──── loopback TCP over shared netns (HMAC auth) ──► the UP app (unmodified)
+   └──── loopback TCP over shared netns (AES-GCM)   ──► the UP app (unmodified)
 ```
 
 - **The distributor listens and stays foregrounded** — it can't be woken
@@ -127,17 +127,22 @@ TCP loopback `127.0.0.1:<port>` (default `Config.BRIDGE_PORT` = 28472; each
 distributor profile auto-assigns its own port — see
 [Port auto-discovery](#port-auto-discovery)).
 
-The HMAC handshake in `transport/Auth.kt` uses the public signing certificate.
-It detects mismatched builds but cannot establish app identity. Frames after
-the handshake have no channel encryption or integrity protection. An app with
-loopback access can read registration tokens and ntfy capability URLs, replace
-endpoints, inject messages, unregister apps or acknowledge pushes without
-delivering them. The profile ID protects against accidental port reuse only.
-Android 17 restricts access across profiles. Apps in the same profile can
-still reach the listener.
+Protocol v4 requires a shared 256-bit random secret. Each side sends a fresh
+32-byte nonce. HKDF-SHA256 uses the client and server nonces as salt and binds
+the protocol version, listener purpose, destination port and current APK signer
+digest to separate server and client proofs and two directional traffic keys.
+The server proves possession first. No pairing code travels over the socket.
 
-Frame: `[int32 length][byte type][body]`. Control/handshake bodies are UTF-8 JSON;
-`PUSH` is binary (byte-exact for aes128gcm payloads). See `transport/protocol/`.
+Each frame carries a four-byte big-endian plaintext length, the AES-256-GCM
+ciphertext of the type byte and body, and a 16-byte tag. The length is
+authenticated and capped at 1 MiB. Each direction starts at sequence zero with
+its own key. The 96-bit nonce is four zero bytes followed by the big-endian
+64-bit sequence number. Invalid frames close the link before dispatch.
+Control bodies are UTF-8 JSON. `PUSH` is binary.
+
+All paired profiles share one trust boundary. The protocol provides no forward
+secrecy if the code leaks. Apps with loopback access can still occupy ports or
+interrupt connections. Traffic sizes and timing remain visible.
 
 | Type | Dir | Body |
 |------|-----|------|
@@ -268,7 +273,7 @@ eu.nosini.unifiedshim
 ├── common/        Config, Logx, Notifications
 ├── transport/     ← rip-out seam (cross-profile loopback)
 │   ├── protocol/  Frame, Protocol
-│   ├── Auth       (cert-keyed mutual HMAC handshake)
+│   ├── Auth       (pairing handshake and session keys)
 │   ├── BridgeLink (stream-based, transport-agnostic)
 │   └── loopback/  LoopbackServer (candidate-walking bind), LoopbackClient (owner one-shot)
 ├── distributor/   (distributor role) RegisterReceiver, LinkActivity, DistributorService,
@@ -331,7 +336,7 @@ adb install -r --user <PRIVATE_USER_ID> app/build/.../app-release.apk        # p
 Find the private space user id with `adb shell pm list users`.
 
 Both profiles must run the **same** signed APK: the cross-profile auth handshake
-is keyed by the signing certificate, so a debug-signed and a release-signed copy
+includes the signing certificate digest, so a debug-signed and a release-signed copy
 won't pair. Switching signing (e.g. from an earlier debug install) requires an
 **uninstall first** in each profile (`adb uninstall [--user N] eu.nosini.unifiedshim`),
 since Android won't update across different signers.
@@ -339,10 +344,11 @@ since Android won't update across different signers.
 The bridge uses the current signing certificate. A signing key rotation requires
 updating all profiles together, even if Android accepts the signing lineage.
 
-### Upgrading from 0.5.0
+### Upgrading from 0.5.x or 0.6.0
 
-Update every profile together. Version 0.6.0 uses bridge protocol v3 and a
-different handshake. A profile still on 0.5.0 cannot connect to the updated app.
+Update every profile together and [pair the profiles](#pairing). Existing
+registrations stay in place. Provisioning and delivery across profiles pause
+until pairing completes. Protocol v4 rejects earlier handshakes.
 
 ### Upgrading from 0.4.x (`com.tigerlake.unifiedshim`)
 
@@ -400,7 +406,25 @@ and don't help. Ways out:
 Without one of these, a restricted work profile cannot join the bridge on
 Android 17+ (all other profiles are unaffected).
 
-Setup, **in each profile** — no port configuration anywhere:
+### Pairing
+
+1. Open UnifiedShim in the owner profile and tap **Show pairing code**.
+   The first tap generates a code. Later taps show the same code.
+2. In each trusted distributor profile, tap **Enter pairing code**, type or
+   paste the 48 case-sensitive characters, then tap **Save**. Spaces between
+   groups are optional. Use **Copy** only with a trusted clipboard and keyboard.
+   If a profile blocks clipboard sharing, enter the code manually.
+3. Return to the owner profile and tap **Sync now**. Check **Last sync** for
+   an answer from the port shown in the distributor profile.
+
+Each profile stores the code in private app preferences. If a code leaks or a
+profile leaves the group, tap **Show pairing code** then **Replace** in the
+owner profile. Enter the new code in every remaining distributor profile.
+
+### Setup
+
+No port configuration is needed.
+
 - Owner: install the **ntfy app**, point it at your ntfy server, then open
   UnifiedShim and tap **Use: io.heckel.ntfy** to select it as distributor. Ports are
   auto-discovered (see [Port auto-discovery](#port-auto-discovery)).

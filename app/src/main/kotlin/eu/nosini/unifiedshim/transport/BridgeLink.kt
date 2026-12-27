@@ -58,6 +58,7 @@ class ClientHello(private val role: String, private val timeoutMs: Long) {
  * any thread may write. [onClosed] fires exactly once.
  */
 class BridgeLink(
+    private val keys: SessionKeys,
     private val input: DataInputStream,
     private val output: DataOutputStream,
     private val closeable: Closeable,
@@ -77,7 +78,8 @@ class BridgeLink(
     private fun readLoop() {
         try {
             while (!closed.get()) {
-                val frame = Frame.read(input)
+                val frame = keys.reader.read(input)
+                if (!keys.isCurrent()) return
                 if (!closed.get()) onFrame(frame, this)
             }
         } catch (e: Exception) {
@@ -94,7 +96,8 @@ class BridgeLink(
         try {
             synchronized(writeLock) {
                 if (closed.get()) return
-                closeable.withIoDeadline(5_000) { frame.write(output) }
+                check(keys.isCurrent()) { "pairing changed" }
+                closeable.withIoDeadline(5_000) { keys.writer.write(frame, output) }
             }
         } catch (e: Exception) {
             Logx.w("link", "send failed: ${e.message}")

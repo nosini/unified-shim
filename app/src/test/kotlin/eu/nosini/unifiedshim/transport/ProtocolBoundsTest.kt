@@ -1,6 +1,7 @@
 package eu.nosini.unifiedshim.transport
 
 import eu.nosini.unifiedshim.transport.protocol.Frame
+import eu.nosini.unifiedshim.transport.protocol.FrameCipher
 import eu.nosini.unifiedshim.transport.protocol.Protocol
 import org.junit.Assert.*
 import org.junit.Test
@@ -28,7 +29,7 @@ class ProtocolBoundsTest {
     @Test fun oversizedFrameWritesNothing() {
         val bytes = ByteArrayOutputStream()
         assertThrows(IOException::class.java) {
-            Frame(Protocol.REGISTRATIONS, ByteArray(Frame.MAX_FRAME)).write(DataOutputStream(bytes))
+            FrameCipher(ByteArray(32)).write(Frame(Protocol.REGISTRATIONS, ByteArray(Frame.MAX_FRAME)), DataOutputStream(bytes))
         }
         assertEquals(0, bytes.size())
     }

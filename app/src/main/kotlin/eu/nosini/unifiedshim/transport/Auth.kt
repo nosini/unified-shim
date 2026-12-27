@@ -2,7 +2,8 @@ package eu.nosini.unifiedshim.transport
 
 import android.content.Context
 import android.content.pm.PackageManager
-import eu.nosini.unifiedshim.common.Logx
+import eu.nosini.unifiedshim.transport.protocol.FrameCipher
+import eu.nosini.unifiedshim.transport.protocol.Protocol
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.security.MessageDigest
@@ -10,73 +11,73 @@ import java.security.SecureRandom
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
+/** The listener purpose is independent of the port, including for custom nudge targets. */
+enum class Listener { DISTRIBUTOR, NUDGE }
+
+class SessionKeys internal constructor(
+    inbound: ByteArray, outbound: ByteArray, val isCurrent: () -> Boolean,
+) {
+    val reader = FrameCipher(inbound)
+    val writer = FrameCipher(outbound)
+}
+
 /**
- * Mutual challenge-response run before the framed protocol, replacing the
- * SO_PEERCRED check we had on unix sockets (TCP has no peer credentials).
- *
- * The signing certificate is public. This detects mismatched builds, but
- * any local app with loopback access can derive the same key. Direction
- * labels distinguish client and server proofs. They do not bind the port,
- * authenticate the Android caller or protect subsequent frames.
- *
- * Wire (fixed-size, big nonce/proof):
- *   C→S  clientNonce[16]
- *   S→C  serverNonce[16] | HMAC(key, "server" | clientNonce | serverNonce)[32]
- *   C→S  HMAC(key, "client" | clientNonce | serverNonce)[32]
+ * Both peers contribute a fresh nonce. HKDF-SHA256 binds the secret to the
+ * current signer, protocol, listener and TCP destination. Separate expansion
+ * labels keep the two public proofs independent of the two traffic keys.
  */
 object Auth {
-    private const val NONCE = 16
-    private const val PROOF = 32 // HMAC-SHA256
     private val rng = SecureRandom()
-    private val SERVER_LABEL = "unifiedshim-auth-v2/server".toByteArray()
-    private val CLIENT_LABEL = "unifiedshim-auth-v2/client".toByteArray()
 
-    fun serverHandshake(context: Context, input: DataInputStream, output: DataOutputStream): Boolean = try {
-        val key = sharedKey(context)
-        val clientNonce = ByteArray(NONCE).also { input.readFully(it) }
-        val serverNonce = ByteArray(NONCE).also { rng.nextBytes(it) }
-        output.write(serverNonce); output.write(proof(key, SERVER_LABEL, clientNonce, serverNonce)); output.flush()
-        val clientProof = ByteArray(PROOF).also { input.readFully(it) }
-        constantTimeEquals(clientProof, proof(key, CLIENT_LABEL, clientNonce, serverNonce))
-    } catch (e: Exception) {
-        Logx.w("auth", "server handshake failed: ${e.message}"); false
+    fun serverHandshake(
+        context: Context, listener: Listener, port: Int, input: DataInputStream, output: DataOutputStream,
+    ): SessionKeys? {
+        val pairing = Pairing(context).snapshot() ?: return null
+        val client = ByteArray(32).also { input.readFully(it) }
+        val server = ByteArray(32).also { rng.nextBytes(it) }
+        val keys = Derivation(context, pairing.secret, listener, port, client, server)
+        output.write(server)
+        output.write(keys.expand("server-proof"))
+        output.flush()
+        val proof = ByteArray(32).also { input.readFully(it) }
+        if (!MessageDigest.isEqual(proof, keys.expand("client-proof"))) return null
+        return SessionKeys(keys.expand("client-write"), keys.expand("server-write"), pairing.isCurrent)
     }
 
-    fun clientHandshake(context: Context, input: DataInputStream, output: DataOutputStream): Boolean {
-        return try {
-            val key = sharedKey(context)
-            val clientNonce = ByteArray(NONCE).also { rng.nextBytes(it) }
-            output.write(clientNonce); output.flush()
-            val serverNonce = ByteArray(NONCE).also { input.readFully(it) }
-            val serverProof = ByteArray(PROOF).also { input.readFully(it) }
-            if (!constantTimeEquals(serverProof, proof(key, SERVER_LABEL, clientNonce, serverNonce))) {
-                false
-            } else {
-                output.write(proof(key, CLIENT_LABEL, clientNonce, serverNonce)); output.flush()
-                true
-            }
-        } catch (e: Exception) {
-            Logx.w("auth", "client handshake failed: ${e.message}")
-            false
-        }
+    fun clientHandshake(
+        context: Context, listener: Listener, port: Int, input: DataInputStream, output: DataOutputStream,
+    ): SessionKeys? {
+        val pairing = Pairing(context).snapshot() ?: return null
+        val client = ByteArray(32).also { rng.nextBytes(it) }
+        output.write(client)
+        output.flush()
+        val server = ByteArray(32).also { input.readFully(it) }
+        val keys = Derivation(context, pairing.secret, listener, port, client, server)
+        val proof = ByteArray(32).also { input.readFully(it) }
+        if (!MessageDigest.isEqual(proof, keys.expand("server-proof"))) return null
+        output.write(keys.expand("client-proof"))
+        output.flush()
+        return SessionKeys(keys.expand("server-write"), keys.expand("client-write"), pairing.isCurrent)
     }
 
-    private fun sharedKey(context: Context): ByteArray {
-        val info = context.packageManager.getPackageInfo(
+    private class Derivation(
+        context: Context, secret: ByteArray, listener: Listener, port: Int, client: ByteArray, server: ByteArray,
+    ) {
+        private val prk = hmac(client + server, secret)
+        private val prefix = "unifiedshim/v${Protocol.VERSION}/$listener/$port/".toByteArray()
+
+        private val signer = context.packageManager.getPackageInfo(
             context.packageName, PackageManager.GET_SIGNING_CERTIFICATES,
-        )
-        val signer = info.signingInfo?.apkContentsSigners?.singleOrNull()?.toByteArray()
+        ).signingInfo?.apkContentsSigners?.singleOrNull()?.toByteArray()
             ?: error("expected one current APK signer")
-        return MessageDigest.getInstance("SHA-256").digest(signer)
-    }
+        private val digest = MessageDigest.getInstance("SHA-256").digest(signer)
 
-    private fun proof(key: ByteArray, label: ByteArray, clientNonce: ByteArray, serverNonce: ByteArray): ByteArray =
-        Mac.getInstance("HmacSHA256").run {
+        // Each output is exactly one HKDF block.
+        fun expand(label: String) = hmac(prk, prefix + digest + label.toByteArray() + 1.toByte())
+
+        private fun hmac(key: ByteArray, data: ByteArray) = Mac.getInstance("HmacSHA256").run {
             init(SecretKeySpec(key, "HmacSHA256"))
-            update(label); update(clientNonce); update(serverNonce)
-            doFinal()
+            doFinal(data)
         }
-
-    private fun constantTimeEquals(a: ByteArray, b: ByteArray): Boolean =
-        MessageDigest.isEqual(a, b)
+    }
 }

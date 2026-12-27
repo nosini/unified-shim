@@ -83,6 +83,7 @@ class OwnerConnectorTest {
     }
 
     private fun installTestSigner() {
+        eu.nosini.unifiedshim.transport.Pairing(app).generate()
         val info = shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName)
         info.signingInfo = SigningInfo().apply {
             shadowOf(this).setSignatures(arrayOf(Signature(byteArrayOf(1, 2, 3))))

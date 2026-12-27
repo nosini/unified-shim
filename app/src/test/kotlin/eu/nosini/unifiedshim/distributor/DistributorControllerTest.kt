@@ -1,6 +1,7 @@
 package eu.nosini.unifiedshim.distributor
 
 import eu.nosini.unifiedshim.transport.BridgeLink
+import eu.nosini.unifiedshim.transport.SessionKeys
 import eu.nosini.unifiedshim.transport.protocol.Protocol
 import org.junit.Assert.*
 import org.junit.Test
@@ -19,7 +20,9 @@ class DistributorControllerTest {
     private var nudges = 0
     private val controller = DistributorController(store, AppMessenger(app)) { nudges++ }
     private val output = ByteArrayOutputStream()
+    private val peer = SessionKeys(ByteArray(32) { 1 }, ByteArray(32)) { true }
     private val link = BridgeLink(
+        SessionKeys(ByteArray(32), ByteArray(32) { 1 }) { true },
         DataInputStream(byteArrayOf().inputStream()), DataOutputStream(output), {}, "test",
         controller::onFrame, controller::onOwnerLinkClosed,
     )
@@ -63,7 +66,7 @@ class DistributorControllerTest {
         assertEquals("2", messages.single().getStringExtra(UnifiedPush.EXTRA_MESSAGE_ID))
         val input = DataInputStream(output.toByteArray().inputStream())
         for (id in 1L..2L) {
-            val ack = eu.nosini.unifiedshim.transport.protocol.Frame.read(input)
+            val ack = peer.reader.read(input)
             assertEquals(Protocol.PUSH_ACK, ack.type)
             assertEquals(id, Protocol.parseJson(ack).getLong("msgId"))
         }
@@ -88,6 +91,6 @@ class DistributorControllerTest {
         val messages = shadowOf(app).broadcastIntents.filter { it.action == UnifiedPush.ACTION_MESSAGE }
         assertEquals(1, messages.size)
         val input = DataInputStream(output.toByteArray().inputStream())
-        repeat(4) { assertEquals(Protocol.PUSH_ACK, eu.nosini.unifiedshim.transport.protocol.Frame.read(input).type) }
+        repeat(4) { assertEquals(Protocol.PUSH_ACK, peer.reader.read(input).type) }
     }
 }

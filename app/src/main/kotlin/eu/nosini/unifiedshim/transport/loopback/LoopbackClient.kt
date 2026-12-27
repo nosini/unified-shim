@@ -6,6 +6,8 @@ import eu.nosini.unifiedshim.common.Config
 import eu.nosini.unifiedshim.common.Logx
 import eu.nosini.unifiedshim.transport.Auth
 import eu.nosini.unifiedshim.transport.BridgeLink
+import eu.nosini.unifiedshim.transport.Listener
+import eu.nosini.unifiedshim.transport.Pairing
 import eu.nosini.unifiedshim.transport.protocol.Frame
 import eu.nosini.unifiedshim.transport.withIoDeadline
 import java.io.BufferedInputStream
@@ -28,7 +30,9 @@ object LoopbackClient {
         onFrame: (Frame, BridgeLink) -> Unit,
         onClosed: (BridgeLink) -> Unit,
         connectTimeoutMs: Int = CONNECT_TIMEOUT,
+        listener: Listener = Listener.DISTRIBUTOR,
     ): BridgeLink? {
+        if (Pairing(context).code == null) return null
         val sock = Socket()
         return try {
             sock.tcpNoDelay = true
@@ -36,17 +40,17 @@ object LoopbackClient {
             val input = DataInputStream(BufferedInputStream(sock.getInputStream()))
             val output = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
             sock.soTimeout = AUTH_TIMEOUT
-            val accepted = sock.withIoDeadline(AUTH_TIMEOUT) {
-                Auth.clientHandshake(context, input, output)
+            val keys = sock.withIoDeadline(AUTH_TIMEOUT) {
+                Auth.clientHandshake(context, listener, port, input, output)
             }
-            if (!accepted) {
+            if (keys == null) {
                 Logx.w("client", "auth handshake failed")
                 sock.close()
                 return null
             }
             sock.soTimeout = 0
             Logx.i("client", "handshake completed with 127.0.0.1:$port")
-            BridgeLink(input, output, sock, "127.0.0.1:$port", onFrame, onClosed).also { it.start() }
+            BridgeLink(keys, input, output, sock, "127.0.0.1:$port", onFrame, onClosed).also { it.start() }
         } catch (e: Exception) {
             Logx.d("client", "connect failed: ${e.message}")
             // A cross-profile connect on Android 17+ without the grant times out

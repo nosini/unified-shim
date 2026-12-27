@@ -4,6 +4,7 @@ import android.content.Context
 import eu.nosini.unifiedshim.common.Logx
 import eu.nosini.unifiedshim.transport.Auth
 import eu.nosini.unifiedshim.transport.BridgeLink
+import eu.nosini.unifiedshim.transport.Listener
 import eu.nosini.unifiedshim.transport.protocol.Frame
 import eu.nosini.unifiedshim.transport.withIoDeadline
 import java.io.BufferedInputStream
@@ -34,6 +35,7 @@ class LoopbackServer(
     private val onLinkClosed: (BridgeLink) -> Unit,
     private val onBound: (Int) -> Unit = {},
     private val onUnbound: () -> Unit = {},
+    private val listener: Listener = Listener.DISTRIBUTOR,
 ) {
     private val lock = Any()
     private var acceptThread: Thread? = null
@@ -124,10 +126,10 @@ class LoopbackServer(
             val input = DataInputStream(BufferedInputStream(sock.getInputStream()))
             val output = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
             sock.soTimeout = AUTH_TIMEOUT
-            val accepted = sock.withIoDeadline(AUTH_TIMEOUT) {
-                Auth.serverHandshake(context, input, output)
+            val keys = sock.withIoDeadline(AUTH_TIMEOUT) {
+                Auth.serverHandshake(context, listener, sock.localPort, input, output)
             }
-            if (!accepted) {
+            if (keys == null) {
                 Logx.w("server", "peer failed auth from ${sock.inetAddress?.hostAddress}")
                 return
             }
@@ -136,7 +138,7 @@ class LoopbackServer(
             // within seconds, so it is never legitimately idle this long.
             sock.keepAlive = true
             sock.soTimeout = IDLE_TIMEOUT_MS
-            val link = BridgeLink(input, output, sock, "127.0.0.1:${sock.port}", onFrame) {
+            val link = BridgeLink(keys, input, output, sock, "127.0.0.1:${sock.port}", onFrame) {
                 synchronized(lock) { peers.remove(sock) }
                 onLinkClosed(it)
             }

@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">UnifiedShim</string>
+    <string name="show_code">Show pairing code</string>
+    <string name="enter_code">Enter pairing code</string>
 </resources>

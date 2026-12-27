@@ -5,6 +5,7 @@ import eu.nosini.unifiedshim.common.Config
 import eu.nosini.unifiedshim.common.Logx
 import eu.nosini.unifiedshim.role.Role
 import eu.nosini.unifiedshim.transport.ClientHello
+import eu.nosini.unifiedshim.transport.Listener
 import eu.nosini.unifiedshim.transport.loopback.LoopbackClient
 import eu.nosini.unifiedshim.transport.protocol.Protocol
 import java.util.concurrent.ArrayBlockingQueue
@@ -46,6 +47,7 @@ object OwnerNudger {
         val hello = ClientHello(Role.PRIVATE.name, ACK_TIMEOUT_MS)
         val link = LoopbackClient.connectOnce(
             context, ownerPort,
+            listener = Listener.NUDGE,
             onFrame = { frame, _ -> hello.onFrame(frame) },
             onClosed = { hello.onClosed() },
         )
