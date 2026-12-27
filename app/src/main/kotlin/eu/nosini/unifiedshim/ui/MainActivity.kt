@@ -154,14 +154,14 @@ class MainActivity : Activity() {
         val cfg = Config(this)
         val current = cfg.forcedRole?.name ?: "auto"
         return button("Role: $current (tap to change)") {
-            cfg.forcedRole = when (cfg.forcedRole) {
+            val next = when (cfg.forcedRole) {
                 null -> Role.OWNER
                 Role.OWNER -> Role.PRIVATE
                 Role.PRIVATE -> null
             }
             // Re-gate the manifest components for the new role before recreating, then
             // bring up the service that role needs.
-            App.gateComponentsForRole(this)
+            App.switchRole(this, next)
             runCatching { ServiceLauncher.startForRole(this) }
                 .onFailure { Logx.w("ui", "could not start service for new role: ${it.message}") }
             recreate()

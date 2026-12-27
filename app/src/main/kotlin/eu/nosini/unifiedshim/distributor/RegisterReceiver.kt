@@ -4,6 +4,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import eu.nosini.unifiedshim.common.Logx
+import eu.nosini.unifiedshim.role.Role
+import eu.nosini.unifiedshim.role.RoleDetector
 
 /**
  * Manifest receiver whose intent-filter for REGISTER advertises this app as a
@@ -16,6 +18,7 @@ import eu.nosini.unifiedshim.common.Logx
 class RegisterReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        if (RoleDetector.detect(context) != Role.PRIVATE) return
         val action = intent.action ?: return
 
         // Backstop: persist NEW registrations directly to the shared store BEFORE

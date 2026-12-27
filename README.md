@@ -68,8 +68,9 @@ OwnerPushReceiver (our connector, woken on demand)    DistributorController
 - **Components are role-gated at startup** (`App.onCreate` →
   `setComponentEnabledSetting`): the distributor stack (`RegisterReceiver`,
   `LinkActivity`, `DistributorService`) is disabled in the owner profile and the
-  connector (`OwnerPushReceiver`) in every distributor profile. Before first
-  launch, Android can still resolve the manifest defaults.
+  connector (`OwnerPushReceiver`) in every distributor profile. Role-specific components
+  start disabled until the app detects the profile. Changing roles stops the
+  previous role’s service.
 
 ---
 

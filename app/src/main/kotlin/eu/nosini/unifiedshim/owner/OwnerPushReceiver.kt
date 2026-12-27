@@ -4,6 +4,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import eu.nosini.unifiedshim.common.Logx
+import eu.nosini.unifiedshim.role.Role
+import eu.nosini.unifiedshim.role.RoleDetector
 import eu.nosini.unifiedshim.distributor.UnifiedPush
 import org.unifiedpush.android.connector.MessagingReceiver
 import java.util.concurrent.ArrayBlockingQueue
@@ -18,6 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *  bridge session nor a registration sweep occupies the ingestion worker. */
 class OwnerPushReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (RoleDetector.detect(context) != Role.OWNER) return
         val pending = goAsync()
         val finished = AtomicBoolean()
         fun finish() {

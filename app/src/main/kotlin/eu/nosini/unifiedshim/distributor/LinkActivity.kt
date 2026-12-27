@@ -5,6 +5,8 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.os.Bundle
 import eu.nosini.unifiedshim.common.Logx
+import eu.nosini.unifiedshim.role.Role
+import eu.nosini.unifiedshim.role.RoleDetector
 
 /**
  * Target for `unifiedpush://link`. The connector launches this so the user can
@@ -19,7 +21,8 @@ class LinkActivity : Activity() {
         super.onCreate(savedInstanceState)
         Logx.i("link", "unifiedpush://link invoked")
         val data = intent?.data
-        val ok = data?.scheme == "unifiedpush" && data.host == "link" && callingPackage != null
+        val ok = RoleDetector.detect(this) == Role.PRIVATE &&
+            data?.scheme == "unifiedpush" && data.host == "link" && callingPackage != null
         if (ok) {
             try {
                 DistributorService.ensureStarted(this)

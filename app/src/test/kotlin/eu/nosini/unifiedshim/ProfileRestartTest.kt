@@ -4,9 +4,12 @@ import android.content.Intent
 import eu.nosini.unifiedshim.boot.BootReceiver
 import eu.nosini.unifiedshim.common.Config
 import eu.nosini.unifiedshim.distributor.DistributorService
+import eu.nosini.unifiedshim.distributor.RegisterReceiver
+import eu.nosini.unifiedshim.distributor.UnifiedPush
+import eu.nosini.unifiedshim.owner.OwnerListenerService
 import eu.nosini.unifiedshim.role.Role
 import eu.nosini.unifiedshim.ui.MainActivity
-import org.junit.Assert.assertEquals
+import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -37,5 +40,20 @@ class ProfileRestartTest {
         assertEquals(BootReceiver::class.java.name, receivers.single().activityInfo.name)
         BootReceiver().onReceive(app, intent)
         assertEquals(DistributorService::class.java.name, shadowOf(app).nextStartedService?.component?.className)
+    }
+
+    @Test fun staleRegisterInOwnerRoleIsIgnored() {
+        Config(app).forcedRole = Role.OWNER
+        RegisterReceiver().onReceive(app, Intent(UnifiedPush.ACTION_REGISTER)
+            .putExtra("application", "test.app").putExtra("token", "stale"))
+        assertNull(shadowOf(app).nextStartedService)
+        assertNull(eu.nosini.unifiedshim.distributor.EndpointStore(app).byToken("stale"))
+    }
+
+    @Test fun changingRoleStopsThePreviousService() {
+        App.switchRole(app, Role.OWNER)
+        assertEquals(DistributorService::class.java.name, shadowOf(app).nextStoppedService.component?.className)
+        App.switchRole(app, Role.PRIVATE)
+        assertEquals(OwnerListenerService::class.java.name, shadowOf(app).nextStoppedService.component?.className)
     }
 }

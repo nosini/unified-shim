@@ -3,11 +3,14 @@ package eu.nosini.unifiedshim
 import android.app.Application
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import eu.nosini.unifiedshim.common.Config
 import eu.nosini.unifiedshim.common.Notifications
 import eu.nosini.unifiedshim.distributor.DistributorService
 import eu.nosini.unifiedshim.distributor.LinkActivity
 import eu.nosini.unifiedshim.distributor.RegisterReceiver
+import eu.nosini.unifiedshim.owner.NudgeListener
 import eu.nosini.unifiedshim.owner.OwnerListenerService
 import eu.nosini.unifiedshim.owner.OwnerPushReceiver
 import eu.nosini.unifiedshim.owner.OwnerStore
@@ -24,6 +27,21 @@ class App : Application() {
     }
 
     companion object {
+        fun switchRole(context: Context, forced: Role?) {
+            val previous = RoleDetector.detect(context)
+            Config(context).forcedRole = forced
+            if (previous != RoleDetector.detect(context)) {
+                when (previous) {
+                    Role.PRIVATE -> context.stopService(Intent(context, DistributorService::class.java))
+                    Role.OWNER -> {
+                        NudgeListener.release("activity")
+                        OwnerListenerService.stop(context)
+                    }
+                }
+            }
+            gateComponentsForRole(context)
+        }
+
         /** Enable only the components belonging to the detected (or forced) role. */
         fun gateComponentsForRole(context: Context) {
             val owner = RoleDetector.detect(context) == Role.OWNER
