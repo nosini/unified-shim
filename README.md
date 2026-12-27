@@ -367,14 +367,20 @@ Setup, **in each profile** — no port configuration anywhere:
 - Owner: install the **ntfy app**, point it at your ntfy server, then open
   UnifiedShim and tap **Use: io.heckel.ntfy** to select it as distributor. Ports are
   auto-discovered (see [Port auto-discovery](#port-auto-discovery)).
-- Distributor profile (private space or work profile): open UnifiedShim, tap
-  **Start distributor service**, then in your UP app pick **UnifiedShim** as the
-  UnifiedPush distributor. The listener auto-assigns its port. Any number of UP apps
-  can register.
+- Distributor profile (private space or work profile): open UnifiedShim to
+  start the listener. It selects a port automatically. Pick **UnifiedShim** as
+  the UnifiedPush distributor in each push app.
 - Whenever a UP app creates a new registration (e.g. you add a mail account),
   **open the owner UnifiedShim once** so it provisions that registration's
   endpoint (the distributor can't wake a sleeping owner). With
   [auto-provision](#auto-provision-optional) on, even this step is automatic.
+
+**After a reboot or profile lock**, unlock Private Space and open UnifiedShim
+inside it. Android stops apps when Private Space locks and skips the boot
+broadcast there. If a work profile resumes without the bridge notification,
+open UnifiedShim in that profile too. With Auto-provision off, open UnifiedShim
+in the main profile afterwards to flush queued pushes and provision pending
+registrations.
 
 Logs: `adb logcat -s ushim`.
 

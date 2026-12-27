@@ -70,11 +70,6 @@ class Config(context: Context) {
         get() = prefs.getInt(KEY_OWNER_NUDGE_PORT, OWNER_LISTENER_PORT)
         set(v) = prefs.edit().putInt(KEY_OWNER_NUDGE_PORT, v).apply()
 
-    /** Set when a background FGS start was blocked; retried on the next app open. */
-    var distributorStartPending: Boolean
-        get() = prefs.getBoolean(KEY_DISTRIBUTOR_START_PENDING, false)
-        set(v) = prefs.edit().putBoolean(KEY_DISTRIBUTOR_START_PENDING, v).apply()
-
     companion object {
         /** Single lock guarding every read-modify-write of [ownerBridgePorts] (see
          *  [addOwnerBridgePort] / [removeOwnerBridgePort]). Distinct learners race
@@ -120,7 +115,6 @@ class Config(context: Context) {
         private const val KEY_OWNER_PORTS = "owner_bridge_ports"
         private const val KEY_OWNER_LISTENER_ENABLED = "owner_listener_enabled"
         private const val KEY_OWNER_NUDGE_PORT = "owner_nudge_port"
-        private const val KEY_DISTRIBUTOR_START_PENDING = "distributor_start_pending"
 
         /** Valid TCP port range for a user-configured bridge port. */
         val PORT_RANGE = 1024..65535

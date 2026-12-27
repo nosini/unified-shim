@@ -3,7 +3,6 @@ package eu.nosini.unifiedshim.distributor
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import eu.nosini.unifiedshim.common.Config
 import eu.nosini.unifiedshim.common.Logx
 
 /**
@@ -47,7 +46,7 @@ class RegisterReceiver : BroadcastReceiver() {
         try {
             // Normally the distributor FGS is already running (started at boot / by
             // the user), so this just delivers onStartCommand. The cold case can hit
-            // the background FGS-start restriction; remember it and retry from the
+            // the background FGS-start restriction. The service starts again on the
             // next app open (or the next boot).
             context.startForegroundService(forward)
         } catch (e: Exception) {
@@ -57,7 +56,6 @@ class RegisterReceiver : BroadcastReceiver() {
             if (action == UnifiedPush.ACTION_UNREGISTER) {
                 intent.getStringExtra(UnifiedPush.EXTRA_TOKEN)?.let { store.markDeprovision(it) }
             }
-            Config(context).distributorStartPending = true
         }
     }
 }

@@ -88,7 +88,7 @@ class MainActivity : Activity() {
         // the activity; the "activity" holder is released in onStop.
         when (RoleDetector.detect(this)) {
             Role.OWNER -> NudgeListener.acquire(applicationContext, "activity")
-            Role.PRIVATE -> retryPendingDistributorStart()
+            Role.PRIVATE -> startDistributorIfNeeded()
         }
     }
 
@@ -103,15 +103,14 @@ class MainActivity : Activity() {
         if (RoleDetector.detect(this) == Role.OWNER) syncOwner()
     }
 
-    /** A background FGS start was blocked earlier; retry now that we're in front. */
-    private fun retryPendingDistributorStart() {
-        val cfg = Config(this)
-        if (!cfg.distributorStartPending) return
+    // Private Space stops its apps on lock and skips BOOT_COMPLETED on unlock.
+    private fun startDistributorIfNeeded() {
+        if (DistributorService.running) return
         try {
             DistributorService.ensureStarted(this)
-            cfg.distributorStartPending = false
         } catch (e: Exception) {
-            Logx.w("ui", "could not retry distributor service start: ${e.message}")
+            Logx.w("ui", "could not start distributor service: ${e.message}")
+            toast("Could not start the distributor service")
         }
     }
 
@@ -126,7 +125,8 @@ class MainActivity : Activity() {
             Role.PRIVATE -> {
                 // Port assignment is fully automatic (see status: "Bridge port … (auto)").
                 controls.addView(button("Start distributor service") {
-                    DistributorService.ensureStarted(this); refresh()
+                    startDistributorIfNeeded()
+                    refresh()
                 })
             }
             Role.OWNER -> {

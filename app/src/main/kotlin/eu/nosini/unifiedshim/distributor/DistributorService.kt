@@ -34,7 +34,6 @@ class DistributorService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        Config(this).distributorStartPending = false
         startForeground(
             Notifications.NOTIF_ID,
             Notifications.build(this, "Push bridge active"),
