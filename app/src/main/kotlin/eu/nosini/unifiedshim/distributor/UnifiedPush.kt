@@ -18,7 +18,6 @@ object UnifiedPush {
     const val ACTION_RAISE = "org.unifiedpush.android.connector.RAISE_TO_FOREGROUND"
     const val ACTION_MESSAGE = "org.unifiedpush.android.connector.MESSAGE"
 
-    const val EXTRA_APPLICATION = "application"
     /** Connector 3.x app identity: an immutable PendingIntent created by the app. */
     const val EXTRA_PI = "pi"
     const val EXTRA_TOKEN = "token"
@@ -31,17 +30,16 @@ object UnifiedPush {
     /** Dummy target used by the link handshake PendingIntents (sender identity only). */
     const val DUMMY_PACKAGE = "org.unifiedpush.dummy_app"
 
-    /**
-     * Resolve the requesting app's package: connector 3.x sends [EXTRA_PI] (we read
-     * its creator package), older connectors fall back to [EXTRA_APPLICATION].
-     */
+    /** Prefer Android's shared identity. A plain application extra is caller-controlled. */
     @Suppress("DEPRECATION")
-    fun applicationOf(intent: Intent): String? {
+    fun applicationOf(intent: Intent, sender: String? = null): String? {
+        if (!sender.isNullOrBlank()) return sender
         val pi = if (Build.VERSION.SDK_INT >= 33) {
             intent.getParcelableExtra(EXTRA_PI, PendingIntent::class.java)
         } else {
-            intent.getParcelableExtra(EXTRA_PI)
-        }
-        return pi?.creatorPackage ?: intent.getStringExtra(EXTRA_APPLICATION)
+            intent.getParcelableExtra<android.os.Parcelable>(EXTRA_PI) as? PendingIntent
+        } ?: return null
+        if (Build.VERSION.SDK_INT >= 31 && !pi.isImmutable) return null
+        return pi.creatorPackage?.takeIf { it.isNotBlank() }
     }
 }

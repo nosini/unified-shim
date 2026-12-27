@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import eu.nosini.unifiedshim.App
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import eu.nosini.unifiedshim.common.Logx
 import eu.nosini.unifiedshim.role.Role
 import eu.nosini.unifiedshim.role.RoleDetector
@@ -15,19 +16,28 @@ class RegisterReceiver : BroadcastReceiver() {
         if (RoleDetector.detect(context) != Role.PRIVATE) return
         val action = intent.action
         if (action != UnifiedPush.ACTION_REGISTER && action != UnifiedPush.ACTION_UNREGISTER) return
-        val token = intent.getStringExtra(UnifiedPush.EXTRA_TOKEN) ?: return
+        val sender = if (Build.VERSION.SDK_INT >= 34) sentFromPackage else null
+        val token: String
+        val app: String
+        val vapid: String?
+        try {
+            token = intent.getStringExtra(UnifiedPush.EXTRA_TOKEN) ?: return
+            app = UnifiedPush.applicationOf(intent, sender) ?: return
+            vapid = intent.getStringExtra(UnifiedPush.EXTRA_VAPID)
+        } catch (_: RuntimeException) {
+            // Unmarshalling extras from an exported receiver can fail.
+            return
+        }
         val controller = (context.applicationContext as App).distributorController
         if (action == UnifiedPush.ACTION_REGISTER) {
             if (token.toByteArray().size !in 1..100) return
-            val app = UnifiedPush.applicationOf(intent) ?: return
-            val vapid = intent.getStringExtra(UnifiedPush.EXTRA_VAPID)
             if (vapid != null && vapid.toByteArray().size > 87) {
                 AppMessenger(context).registrationFailed(app, token, "INTERNAL_ERROR")
                 return
             }
-            controller.onRegister(token, app, vapid)
+            if (!controller.onRegister(token, app, vapid)) return
         } else {
-            controller.onUnregister(token)
+            if (!controller.onUnregister(token, app)) return
         }
         if (!DistributorService.running) {
             try {

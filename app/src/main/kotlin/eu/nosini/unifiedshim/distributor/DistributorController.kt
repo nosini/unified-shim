@@ -78,21 +78,22 @@ class DistributorController(
 
     // ---- from RegisterReceiver ----
 
-    fun onRegister(token: String, app: String, vapid: String? = null) {
-        val existing = store.byToken(token)
-        if (existing != null && !existing.pending) {
-            // Idempotent re-registration (connector re-announces on app start).
-            messenger.newEndpoint(existing.app, token, existing.endpoint!!)
-            return
+    fun onRegister(token: String, app: String, vapid: String? = null): Boolean {
+        val reg = store.putPending(token, app, vapid)
+        if (reg.app != app) {
+            messenger.registrationFailed(app, token, "INTERNAL_ERROR")
+            return false
         }
-        store.putPending(token, app, vapid)
-        requestReconcile()
+        if (reg.endpoint != null) messenger.newEndpoint(app, token, reg.endpoint)
+        else requestReconcile()
+        return true
     }
 
-    fun onUnregister(token: String) {
-        val reg = store.markDeprovision(token) ?: return
+    fun onUnregister(token: String, app: String): Boolean {
+        val reg = store.markDeprovision(token, app) ?: return false
         messenger.unregistered(reg.app, token)
         requestReconcile()
+        return true
     }
 
     fun onApplicationRemoved(app: String) {

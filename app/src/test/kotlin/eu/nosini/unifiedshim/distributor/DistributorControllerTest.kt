@@ -29,7 +29,7 @@ class DistributorControllerTest {
         val snapshotSize = output.size()
         assertTrue(snapshotSize > 0)
         controller.onRegister("first", "test.app")
-        controller.onUnregister("first")
+        controller.onUnregister("first", "test.app")
         assertEquals(snapshotSize, output.size())
         assertTrue(link.isOpen)
         assertEquals(0, nudges)

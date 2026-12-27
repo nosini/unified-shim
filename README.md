@@ -4,7 +4,7 @@ A standalone **cross-profile UnifiedPush bridge**. One APK, installed in two (or
 more) Android profiles, behaves differently per profile:
 
 - **Any non-owner profile** (private space *or* work profile) → acts as a standard
-  **UnifiedPush distributor**. Any unmodified UP app picks it from the normal
+  **UnifiedPush distributor**. Compatible UnifiedPush apps select it from the
   distributor picker. Multiple UP apps can register concurrently.
 - **Owner profile** → a UnifiedPush **connector** registered with the **ntfy
   app**. It never opens its own connection to ntfy — the ntfy app holds the only
@@ -76,7 +76,12 @@ OwnerPushReceiver (our connector, woken on demand)    DistributorController
 
 ## Flows
 
-**Registration / provisioning** — a UP app registers with the distributor:
+**Registration / provisioning**
+
+Registration and removal require Android shared sender identity or a
+connector-created PendingIntent (immutable on Android 12 and later). Older
+connectors that supply only a package name or a token cannot register or
+remove registrations. A token already registered to another package is rejected.
 
 1. `RegisterReceiver` passes the registration to the shared controller before starting the listener service.
 2. `DistributorController` stores a *pending* registration keyed by the connector

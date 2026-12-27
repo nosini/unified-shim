@@ -57,9 +57,9 @@ class EndpointStore internal constructor(context: Context) {
 
     /** Record a new registration awaiting an endpoint. No-op if already present. */
     @Synchronized
-    fun putPending(token: String, app: String, vapid: String? = null) {
-        if (byToken[token] == null) {
-            byToken[token] = Reg(token, app, endpoint = null, vapid = vapid)
+    fun putPending(token: String, app: String, vapid: String? = null): Reg {
+        return byToken[token] ?: Reg(token, app, endpoint = null, vapid = vapid).also {
+            byToken[token] = it
             deprovision.remove(token)
             persist()
         }
@@ -99,7 +99,8 @@ class EndpointStore internal constructor(context: Context) {
 
     /** App unregistered: drop the reg, remember the token to release upstream. */
     @Synchronized
-    fun markDeprovision(token: String): Reg? {
+    fun markDeprovision(token: String, app: String): Reg? {
+        if (byToken[token]?.app != app) return null
         val reg = byToken.remove(token) ?: return null
         deprovision.add(token)
         persist()
