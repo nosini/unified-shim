@@ -267,7 +267,10 @@ eu.nosini.unifiedshim
 
 GitHub Actions builds a signed release APK on every push to `main` (download it
 from the run's artifacts) and publishes it as a GitHub release for `v*` tags. The
-tag must match `versionName`. The workflow needs two repository secrets:
+tag must match `versionName` and still point to the built commit at publication.
+Only new releases and empty drafts are eligible. Hyphenated versions are
+prereleases, and older maintenance versions keep the latest stable release in place.
+The workflow needs two repository secrets:
 
 - `SIGNING_KEYSTORE_BASE64` — the keystore, base64-encoded (`base64 -w0 release.jks`)
 - `SIGNING_STORE_PASSWORD` — its password (PKCS12, so it's also the key password)

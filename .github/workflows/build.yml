@@ -152,7 +152,7 @@ jobs:
         env:
           APK: ${{ steps.apk.outputs.file }}
           EXPECTED_SHA256: ${{ vars.SIGNING_CERT_SHA256 }}
-        run: |
+        run: &verify-apk |
           set -euo pipefail
           if [ -z "$EXPECTED_SHA256" ]; then
             echo "::error::repository variable SIGNING_CERT_SHA256 is not set"
@@ -193,6 +193,22 @@ jobs:
           name: ${{ needs.sign.outputs.artifact }}
           path: dist
 
+      - name: Check release filename
+        env:
+          TAG: ${{ github.ref_name }}
+          APK: ${{ needs.sign.outputs.apk }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9][0-9A-Za-z._-]*$ ]]
+          [[ "$APK" == "unified-shim-${TAG#v}.apk" && "$APK" != *-unsigned.apk ]]
+          [[ -f "dist/$APK" && ! -L "dist/$APK" ]]
+
+      - name: Recheck release signature
+        env:
+          APK: dist/${{ needs.sign.outputs.apk }}
+          EXPECTED_SHA256: ${{ vars.SIGNING_CERT_SHA256 }}
+        run: *verify-apk
+
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -200,10 +216,51 @@ jobs:
           APK: ${{ needs.sign.outputs.apk }}
         run: |
           set -euo pipefail
-          file="dist/$APK"
-          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$file" --clobber --repo "$GITHUB_REPOSITORY"
-            gh release edit "$TAG" --draft=false --repo "$GITHUB_REPOSITORY"
+          repo="repos/$GITHUB_REPOSITORY"
+          check_tag() {
+            local object kind sha
+            object=$(gh api "$repo/git/ref/tags/$TAG" --jq '.object | [.type,.sha] | @tsv') || return 1
+            read -r kind sha <<< "$object"
+            while [[ "$kind" == tag ]]; do
+              object=$(gh api "$repo/git/tags/$sha" --jq '.object | [.type,.sha] | @tsv') || return 1
+              read -r kind sha <<< "$object"
+            done
+            if [[ "$kind" != commit || "$sha" != "$GITHUB_SHA" ]]; then
+              echo "::error::release tag no longer points to the built commit"
+              return 1
+            fi
+          }
+
+          releases=$(gh api "$repo/releases" --paginate \
+            --jq '.[] | [.tag_name,.draft,.prerelease,(.assets|length)] | @tsv')
+          draft=false
+          stable=("$TAG")
+          while read -r name is_draft is_preview assets; do
+            if [[ "$name" == "$TAG" ]]; then
+              if [[ "$is_draft" != true || "$assets" != 0 ]]; then
+                echo "::error::refusing to replace an existing release or draft assets"
+                exit 1
+              fi
+              draft=true
+            elif [[ "$is_draft" == false && "$is_preview" == false && "$name" == v[0-9]* ]]; then
+              stable+=("$name")
+            fi
+          done <<< "$releases"
+
+          preview=false
+          latest=false
+          newest=$(printf '%s\n' "${stable[@]}" | LC_ALL=C sort -V | tail -1)
+          if [[ "$TAG" == *-* ]]; then
+            preview=true
+          elif [[ "$TAG" == "$newest" ]]; then
+            latest=true
+          fi
+          flags=(--repo "$GITHUB_REPOSITORY" --prerelease="$preview" --latest="$latest")
+          check_tag
+          if [[ "$draft" == true ]]; then
+            gh release upload "$TAG" "dist/$APK" --repo "$GITHUB_REPOSITORY"
+            check_tag
+            gh release edit "$TAG" --draft=false "${flags[@]}"
           else
-            gh release create "$TAG" "$file" --verify-tag --title "$TAG" --generate-notes --repo "$GITHUB_REPOSITORY"
+            gh release create "$TAG" "dist/$APK" --verify-tag --title "$TAG" --generate-notes "${flags[@]}"
           fi
