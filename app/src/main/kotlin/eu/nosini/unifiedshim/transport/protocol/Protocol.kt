@@ -71,11 +71,13 @@ object Protocol {
         deprovision: Collection<String>,
         profileId: String? = null,
         complete: Boolean = true,
+        vapid: Map<String, String> = emptyMap(),
     ) = json(
         REGISTRATIONS,
         JSONObject()
             .putOpt("profileId", profileId)
             .put("complete", complete)
+            .put("vapid", JSONObject(vapid))
             .put("active", JSONArray(active))
             .put("deprovision", JSONArray(deprovision)),
     )
@@ -85,6 +87,7 @@ object Protocol {
         val deprovision: List<String>,
         val profileId: String?,
         val complete: Boolean,
+        val vapid: Map<String, String>,
     )
 
     fun parseRegistrations(frame: Frame): Registrations {
@@ -94,6 +97,10 @@ object Protocol {
             o.getJSONArray("deprovision").toStringList(),
             (o.opt("profileId") as? String)?.takeIf { it.isNotBlank() },
             !o.has("complete") || o.opt("complete") == true,
+            o.optJSONObject("vapid")?.let { keys ->
+                keys.keys().asSequence().associateWith { keys.getString(it) }
+                    .filterValues { it.toByteArray().size <= 87 }
+            }.orEmpty(),
         )
     }
 

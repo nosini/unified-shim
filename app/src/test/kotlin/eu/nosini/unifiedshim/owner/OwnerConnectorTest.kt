@@ -353,4 +353,44 @@ class OwnerConnectorTest {
             server.stop()
         }
     }
+
+    @Test fun registrationCarriesIdentityAndVapidAndRelaysTheFailureReason() {
+        installTestSigner()
+        OwnerConnector.select(app, ntfy)
+        val key = "A".repeat(87)
+        val bound = CompletableFuture<Int>()
+        val failed = CompletableFuture<String>()
+        val server = LoopbackServer(
+            app, candidates = { listOf(0) },
+            onFrame = { frame, link ->
+                when (frame.type) {
+                    Protocol.HELLO -> {
+                        acceptHello(frame, link, "OWNER")
+                        link.send(EndpointStore(app).snapshot())
+                    }
+                    Protocol.REGISTRATION_FAILED -> failed.complete(Protocol.parseJson(frame).getString("reason"))
+                }
+            },
+            onLink = {}, onLinkClosed = {}, onBound = { bound.complete(it) },
+        )
+        server.start()
+        try {
+            val request = Intent(Actions.ACTION_REGISTER)
+                .putExtra("vapid", key).putExtra("token", "app")
+                .putExtra("pi", android.app.PendingIntent.getBroadcast(app, 0, Intent("dummy"), android.app.PendingIntent.FLAG_IMMUTABLE))
+            Config(app).forcedRole = eu.nosini.unifiedshim.role.Role.PRIVATE
+            eu.nosini.unifiedshim.distributor.RegisterReceiver().onReceive(app, request)
+            OwnerBridge.reconcilePort(app, bound.get(3, TimeUnit.SECONDS))
+            val registration = lastRegistration()
+            assertEquals(key, registration.getStringExtra("vapid"))
+            assertTrue(registration.hasExtra("pi"))
+            val failure = Intent(Actions.ACTION_REGISTRATION_FAILED)
+                .putExtra("reason", "ACTION_REQUIRED")
+                .putExtra("token", registration.getStringExtra("token"))
+            OwnerPushReceiver().dispatch(app, failure)
+            assertEquals("ACTION_REQUIRED", failed.get(3, TimeUnit.SECONDS))
+        } finally {
+            server.stop()
+        }
+    }
 }

@@ -90,6 +90,7 @@ OwnerPushReceiver (our connector, woken on demand)    DistributorController
    `REGISTRATIONS` snapshot.
 4. For each token without an endpoint, the owner calls `UnifiedPush.registerApp`
    against the **ntfy app**, using the *private token as the instance id*.
+   A VAPID public key supplied by the app travels with the registration.
 5. The ntfy app mints a real ntfy endpoint and delivers it to the owner via
    `onNewEndpoint` (a fresh wakeup). The owner connects and sends `ENDPOINT`.
 6. The private side stores it and broadcasts `NEW_ENDPOINT` to the app, which
@@ -136,7 +137,7 @@ Frame: `[int32 length][byte type][body]`. Control/handshake bodies are UTF-8 JSO
 | Type | Dir | Body |
 |------|-----|------|
 | `HELLO` 0x01 / `HELLO_ACK` 0x02 | owner→priv / priv→owner | JSON version+role handshake |
-| `REGISTRATIONS` 0x10 | priv→owner (on connect) | JSON `{profileId, complete, active:[token…], deprovision:[token…]}` |
+| `REGISTRATIONS` 0x10 | priv→owner (on connect) | JSON `{profileId, complete, vapid:{token:key…}, active:[token…], deprovision:[token…]}` |
 | `ENDPOINT` 0x11 | owner→priv | JSON `{token, endpoint}` |
 | `DEPROVISIONED` 0x12 | owner→priv | JSON `{token}` |
 | `REGISTRATION_FAILED` 0x13 | owner→priv | JSON `{token, reason}` |

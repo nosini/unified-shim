@@ -331,7 +331,7 @@ object OwnerBridge {
             val endpoint = store.endpointFor(token)
             if (endpoint != null) {
                 session.sendEndpoint(token, endpoint)
-            } else if (!OwnerConnector.register(context, token)) {
+            } else if (!OwnerConnector.register(context, token, regs.vapid[token])) {
                 Logx.w("owner", "no ntfy distributor selected; cannot provision registration")
             }
         }

@@ -25,6 +25,7 @@ object UnifiedPush {
     const val EXTRA_ENDPOINT = "endpoint"
     const val EXTRA_BYTES_MESSAGE = "bytesMessage"
     const val EXTRA_MESSAGE_ID = "id"
+    const val EXTRA_VAPID = "vapid"
     const val EXTRA_REASON = "reason"
 
     /** Dummy target used by the link handshake PendingIntents (sender identity only). */

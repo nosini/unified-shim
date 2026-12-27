@@ -20,7 +20,12 @@ class RegisterReceiver : BroadcastReceiver() {
         if (action == UnifiedPush.ACTION_REGISTER) {
             if (token.toByteArray().size !in 1..100) return
             val app = UnifiedPush.applicationOf(intent) ?: return
-            controller.onRegister(token, app)
+            val vapid = intent.getStringExtra(UnifiedPush.EXTRA_VAPID)
+            if (vapid != null && vapid.toByteArray().size > 87) {
+                AppMessenger(context).registrationFailed(app, token, "INTERNAL_ERROR")
+                return
+            }
+            controller.onRegister(token, app, vapid)
         } else {
             controller.onUnregister(token)
         }

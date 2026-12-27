@@ -22,7 +22,7 @@ import org.json.JSONObject
  */
 class EndpointStore internal constructor(context: Context) {
 
-    data class Reg(val token: String, val app: String, val endpoint: String?) {
+    data class Reg(val token: String, val app: String, val endpoint: String?, val vapid: String?) {
         val pending get() = endpoint == null
     }
 
@@ -47,16 +47,19 @@ class EndpointStore internal constructor(context: Context) {
     }
 
     @Synchronized fun byToken(token: String): Reg? = byToken[token]
-    @Synchronized fun snapshot() = Protocol.registrations(byToken.keys, deprovision, profileId, complete)
+    @Synchronized fun snapshot() = Protocol.registrations(
+        byToken.keys, deprovision, profileId, complete,
+        byToken.values.mapNotNull { reg -> reg.vapid?.let { reg.token to it } }.toMap(),
+    )
     @Synchronized fun all(): List<Reg> = byToken.values.toList()
     @Synchronized fun activeTokens(): List<String> = byToken.keys.toList()
     @Synchronized fun deprovisionTokens(): List<String> = deprovision.toList()
 
     /** Record a new registration awaiting an endpoint. No-op if already present. */
     @Synchronized
-    fun putPending(token: String, app: String) {
+    fun putPending(token: String, app: String, vapid: String? = null) {
         if (byToken[token] == null) {
-            byToken[token] = Reg(token, app, endpoint = null)
+            byToken[token] = Reg(token, app, endpoint = null, vapid = vapid)
             deprovision.remove(token)
             persist()
         }
@@ -123,7 +126,8 @@ class EndpointStore internal constructor(context: Context) {
         BridgeStatus.changed()
         val regs = JSONObject()
         for (reg in byToken.values) {
-            regs.put(reg.token, JSONObject().put("app", reg.app).putOpt("endpoint", reg.endpoint))
+            regs.put(reg.token, JSONObject().put("app", reg.app).putOpt("endpoint", reg.endpoint)
+                .putOpt("vapid", reg.vapid))
         }
         val saved = prefs.edit()
             .putString("regs", regs.toString())
@@ -147,7 +151,7 @@ class EndpointStore internal constructor(context: Context) {
                 continue
             }
             val endpoint = (entry.opt("endpoint") as? String)?.takeIf { it.isNotEmpty() }
-            byToken[token] = Reg(token, app, endpoint)
+            byToken[token] = Reg(token, app, endpoint, entry.opt("vapid") as? String)
         }
         val removed = runCatching { JSONArray(prefs.getString("deprovision", "[]")!!) }.getOrNull()
         if (removed == null) complete = false

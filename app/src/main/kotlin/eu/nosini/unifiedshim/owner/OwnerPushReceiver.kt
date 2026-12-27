@@ -67,7 +67,11 @@ class OwnerPushReceiver : BroadcastReceiver() {
             }
 
             override fun onRegistrationFailed(context: Context, instance: String) {
-                OwnerBridge.registrationFailed(context, instance, "INTERNAL_ERROR")
+                val reason = when (val value = intent.getStringExtra(UnifiedPush.EXTRA_REASON)) {
+                    "NETWORK", "ACTION_REQUIRED", "VAPID_REQUIRED" -> value
+                    else -> "INTERNAL_ERROR"
+                }
+                OwnerBridge.registrationFailed(context, instance, reason)
             }
         }.onReceive(context, intent)
         return done

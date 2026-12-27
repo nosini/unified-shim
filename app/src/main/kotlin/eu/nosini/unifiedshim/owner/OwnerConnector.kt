@@ -1,6 +1,11 @@
 package eu.nosini.unifiedshim.owner
 
+import android.app.BroadcastOptions
+import android.app.PendingIntent
 import android.content.Context
+import android.content.ContextWrapper
+import android.os.Build
+import eu.nosini.unifiedshim.distributor.UnifiedPush as Actions
 import android.content.Intent
 import eu.nosini.unifiedshim.common.Config
 import org.unifiedpush.android.connector.MessagingReceiver
@@ -39,16 +44,16 @@ internal object OwnerConnector {
     }
 
     @Synchronized
-    fun register(context: Context, token: String): Boolean {
+    fun register(context: Context, token: String, vapid: String? = null): Boolean {
         if (selected(context) == null) return false
-        UnifiedPush.registerApp(context, token)
+        UnifiedPush.registerApp(RegistrationContext(context, vapid), token)
         return true
     }
 
     @Synchronized
     fun unregister(context: Context, token: String) {
         selected(context)
-        UnifiedPush.unregisterApp(context, token)
+        UnifiedPush.unregisterApp(RegistrationContext(context, null), token)
         selected(context)
     }
 
@@ -65,5 +70,25 @@ internal object OwnerConnector {
         }.onReceive(context, intent)
         if (released != null) selected(context)
         return released
+    }
+}
+
+/** Connector 2.5 owns token storage and preserves encrypted bytes. Supply the
+ *  AND_3 registration fields at its single-argument sendBroadcast call. */
+private class RegistrationContext(context: Context, private val vapid: String?) : ContextWrapper(context) {
+    override fun sendBroadcast(intent: Intent) {
+        if (intent.action != Actions.ACTION_REGISTER && intent.action != Actions.ACTION_UNREGISTER) {
+            super.sendBroadcast(intent)
+            return
+        }
+        if (vapid != null) intent.putExtra(Actions.EXTRA_VAPID, vapid)
+        val dummy = Intent(Actions.DUMMY_PACKAGE).setPackage(Actions.DUMMY_PACKAGE)
+        intent.putExtra(Actions.EXTRA_PI, PendingIntent.getBroadcast(this, 0, dummy, PendingIntent.FLAG_IMMUTABLE))
+        if (Build.VERSION.SDK_INT >= 34) {
+            val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true)
+            super.sendBroadcast(intent, null, options.toBundle())
+        } else {
+            super.sendBroadcast(intent)
+        }
     }
 }
