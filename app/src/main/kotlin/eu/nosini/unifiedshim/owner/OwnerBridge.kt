@@ -70,9 +70,15 @@ object OwnerBridge {
         // Resolve the owning port before forget() clears the mapping.
         val port = OwnerStore.get(context).portFor(token)
         OwnerStore.get(context).forget(token)
-        val sent = port != null &&
-            runSession(context, port, fullReconcile = false) { session -> session.sendDeprovisioned(token) } != null
-        if (!sent) reconcileAllPorts(context)
+        // A still-active registration needs a fresh ntfy instance now, even
+        // when there is no auto-provision listener. A pending removal gets
+        // its acknowledgement from applyReconcile instead.
+        val released: (Session) -> Unit = { it.sendDeprovisioned(token) }
+        if (port != null) {
+            val regs = runSession(context, port, expectedToken = token, block = released)
+            if (regs != null && (token in regs.active || token in regs.deprovision)) return
+        }
+        reconcileAllPorts(context, expectedToken = token, block = released)
     }
 
     /** The ntfy app rejected a registration; relay it to the app via its distributor. */

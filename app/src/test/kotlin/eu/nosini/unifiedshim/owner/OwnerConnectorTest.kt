@@ -3,6 +3,14 @@ package eu.nosini.unifiedshim.owner
 import android.content.ComponentName
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.Signature
+import android.content.pm.SigningInfo
+import eu.nosini.unifiedshim.distributor.AppMessenger
+import eu.nosini.unifiedshim.distributor.DistributorController
+import eu.nosini.unifiedshim.distributor.EndpointStore
+import eu.nosini.unifiedshim.transport.acceptHello
+import eu.nosini.unifiedshim.transport.loopback.LoopbackServer
+import eu.nosini.unifiedshim.transport.protocol.Protocol
 import eu.nosini.unifiedshim.distributor.UnifiedPush as Actions
 import org.junit.Assert.*
 import org.junit.Before
@@ -12,6 +20,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.unifiedpush.android.connector.UnifiedPush
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 class OwnerConnectorTest {
@@ -61,5 +71,56 @@ class OwnerConnectorTest {
         assertNull(UnifiedPush.getSavedDistributor(app))
         assertTrue(OwnerConnector.register(app, "new"))
         assertEquals(ntfy, UnifiedPush.getSavedDistributor(app))
+    }
+
+    @Test fun upstreamReleaseReprovisionsActiveTokenWithoutAutoProvision() {
+        val info = shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName)
+        info.signingInfo = SigningInfo().apply {
+            shadowOf(this).setSignatures(arrayOf(Signature(byteArrayOf(1, 2, 3))))
+        }
+        val token = "wanted"
+        val endpoint = "https://example.org/old"
+        OwnerConnector.select(app, ntfy)
+        OwnerConnector.register(app, token)
+        val old = lastRegistration().getStringExtra("token")
+        val reply = Intent(Actions.ACTION_UNREGISTERED).putExtra("token", old)
+        assertEquals(token, OwnerConnector.receiveUnregistered(app, reply))
+
+        val store = EndpointStore(app)
+        store.putPending(token, "test.app")
+        store.setEndpoint(token, endpoint)
+        val controller = DistributorController(store, AppMessenger(app))
+        val bound = CompletableFuture<Int>()
+        val closed = CompletableFuture<Unit>()
+        val server = LoopbackServer(
+            app, candidates = { listOf(0) },
+            onFrame = { frame, link ->
+                if (frame.type == Protocol.HELLO && acceptHello(frame, link, "OWNER")) {
+                    controller.onOwnerLinkReady(link)
+                } else {
+                    controller.onFrame(frame, link)
+                }
+            },
+            onLink = {},
+            onLinkClosed = {
+                controller.onOwnerLinkClosed(it)
+                closed.complete(Unit)
+            },
+            onBound = { bound.complete(it) },
+        )
+        server.start()
+        try {
+            val port = bound.get(5, TimeUnit.SECONDS)
+            val owner = OwnerStore.get(app)
+            owner.bindPort(token, port)
+            owner.putEndpoint(token, endpoint)
+            OwnerBridge.onUnregistered(app, token)
+            closed.get(5, TimeUnit.SECONDS)
+            assertTrue(store.byToken(token)!!.pending)
+            assertNotEquals(old, lastRegistration().getStringExtra("token"))
+            assertEquals(port, owner.portFor(token))
+        } finally {
+            server.stop()
+        }
     }
 }
