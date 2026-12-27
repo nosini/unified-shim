@@ -36,6 +36,9 @@ class EndpointStore internal constructor(context: Context) {
         }
     }
 
+    // A recovered subset can still deliver pushes, but absence from it is
+    // no longer proof that the app unregistered a token.
+    private var complete = prefs.getBoolean("complete", true)
     private val byToken = HashMap<String, Reg>()
     private val deprovision = LinkedHashSet<String>()
 
@@ -44,7 +47,7 @@ class EndpointStore internal constructor(context: Context) {
     }
 
     @Synchronized fun byToken(token: String): Reg? = byToken[token]
-    @Synchronized fun snapshot() = Protocol.registrations(byToken.keys, deprovision, profileId)
+    @Synchronized fun snapshot() = Protocol.registrations(byToken.keys, deprovision, profileId, complete)
     @Synchronized fun all(): List<Reg> = byToken.values.toList()
     @Synchronized fun activeTokens(): List<String> = byToken.keys.toList()
     @Synchronized fun deprovisionTokens(): List<String> = deprovision.toList()
@@ -100,6 +103,16 @@ class EndpointStore internal constructor(context: Context) {
         return reg
     }
 
+    @Synchronized
+    fun removeApplication(app: String): Boolean {
+        val tokens = byToken.values.filter { it.app == app }.map { it.token }
+        if (tokens.isEmpty()) return false
+        tokens.forEach { byToken.remove(it) }
+        deprovision.addAll(tokens)
+        persist()
+        return true
+    }
+
     /** Owner confirmed the ntfy-app instance was released. */
     @Synchronized
     fun confirmDeprovisioned(token: String) {
@@ -112,28 +125,38 @@ class EndpointStore internal constructor(context: Context) {
         for (reg in byToken.values) {
             regs.put(reg.token, JSONObject().put("app", reg.app).putOpt("endpoint", reg.endpoint))
         }
-        prefs.edit()
+        val saved = prefs.edit()
             .putString("regs", regs.toString())
             .putString("deprovision", JSONArray(deprovision.toList()).toString())
-            .apply()
+            .putBoolean("complete", complete)
+            .commit()
+        if (!saved) {
+            complete = false
+            Logx.w("store", "could not save distributor registrations")
+        }
     }
 
     private fun load() {
-        try {
-            prefs.getString("regs", null)?.let { raw ->
-                val root = JSONObject(raw)
-                for (token in root.keys()) {
-                    val o = root.getJSONObject(token)
-                    byToken[token] = Reg(token, o.getString("app"), o.optString("endpoint", "").ifEmpty { null })
-                }
+        val regs = runCatching { JSONObject(prefs.getString("regs", "{}")!!) }.getOrNull()
+        if (regs == null) complete = false
+        else for (token in regs.keys()) {
+            val entry = regs.optJSONObject(token)
+            val app = entry?.opt("app") as? String
+            if (app.isNullOrBlank() || token.isEmpty()) {
+                complete = false
+                continue
             }
-            prefs.getString("deprovision", null)?.let { raw ->
-                val arr = JSONArray(raw)
-                for (i in 0 until arr.length()) deprovision.add(arr.getString(i))
-            }
-        } catch (e: Exception) {
-            Logx.w("store", "corrupt endpoint preferences (${e.javaClass.simpleName})")
+            val endpoint = (entry.opt("endpoint") as? String)?.takeIf { it.isNotEmpty() }
+            byToken[token] = Reg(token, app, endpoint)
         }
+        val removed = runCatching { JSONArray(prefs.getString("deprovision", "[]")!!) }.getOrNull()
+        if (removed == null) complete = false
+        else for (i in 0 until removed.length()) {
+            val token = removed.opt(i) as? String
+            if (token.isNullOrEmpty() || token in byToken) complete = false
+            else deprovision.add(token)
+        }
+        if (!complete) Logx.w("store", "incomplete registration data, automatic pruning disabled")
     }
 
     companion object {

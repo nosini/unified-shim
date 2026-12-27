@@ -95,6 +95,10 @@ class DistributorController(
         requestReconcile()
     }
 
+    fun onApplicationRemoved(app: String) {
+        if (store.removeApplication(app)) requestReconcile()
+    }
+
     // ---- frames from the owner link ----
 
     fun onFrame(frame: Frame, l: BridgeLink) {

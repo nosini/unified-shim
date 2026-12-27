@@ -27,6 +27,9 @@
         <intent>
             <action android:name="org.unifiedpush.android.connector.RAISE_TO_FOREGROUND" />
         </intent>
+        <intent>
+            <action android:name="org.unifiedpush.android.connector.MESSAGE" />
+        </intent>
     </queries>
 
     <application
@@ -79,6 +82,13 @@
                      required for binary (RFC 8291) payloads, and the connector
                      filters out distributors that don't declare it. -->
                 <action android:name="org.unifiedpush.android.distributor.feature.BYTES_MESSAGE" />
+            </intent-filter>
+        </receiver>
+
+        <receiver android:name=".distributor.PackageRemovedReceiver" android:enabled="false" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.PACKAGE_FULLY_REMOVED" />
+                <data android:scheme="package" />
             </intent-filter>
         </receiver>
 

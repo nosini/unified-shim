@@ -136,7 +136,7 @@ Frame: `[int32 length][byte type][body]`. Control/handshake bodies are UTF-8 JSO
 | Type | Dir | Body |
 |------|-----|------|
 | `HELLO` 0x01 / `HELLO_ACK` 0x02 | owner→priv / priv→owner | JSON version+role handshake |
-| `REGISTRATIONS` 0x10 | priv→owner (on connect) | JSON `{profileId, active:[token…], deprovision:[token…]}` |
+| `REGISTRATIONS` 0x10 | priv→owner (on connect) | JSON `{profileId, complete, active:[token…], deprovision:[token…]}` |
 | `ENDPOINT` 0x11 | owner→priv | JSON `{token, endpoint}` |
 | `DEPROVISIONED` 0x12 | owner→priv | JSON `{token}` |
 | `REGISTRATION_FAILED` 0x13 | owner→priv | JSON `{token, reason}` |
@@ -180,7 +180,9 @@ default `28472`; the kernel is the arbiter and the pieces below resolve it:
 - **Profile identity.** Each installation stores a random profile ID. A full
   sync removes stale registrations only when their own profile answers without
   them. Reusing a locked profile’s port leaves its queue intact. Older snapshots
-  without an ID cannot trigger pruning. The ID is public and provides no
+  without an ID cannot trigger pruning. After corrupt registration data is
+  recovered, the profile reports an incomplete snapshot and automatic pruning
+  stays disabled. Explicit unregisters still work. The ID is public and provides no
   authentication.
 - **Routing + flush safety.** The owner routes strictly by token: it learns
   `token → port` from whichever port's `REGISTRATIONS` snapshot a token appears in.

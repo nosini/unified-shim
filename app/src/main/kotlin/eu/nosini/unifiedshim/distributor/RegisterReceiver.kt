@@ -33,3 +33,13 @@ class RegisterReceiver : BroadcastReceiver() {
         }
     }
 }
+
+/** Android sends this protected broadcast after a full uninstall, not an update. */
+class PackageRemovedReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_PACKAGE_FULLY_REMOVED || intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
+        if (RoleDetector.detect(context) != Role.PRIVATE) return
+        val pkg = intent.data?.schemeSpecificPart ?: return
+        (context.applicationContext as App).distributorController.onApplicationRemoved(pkg)
+    }
+}

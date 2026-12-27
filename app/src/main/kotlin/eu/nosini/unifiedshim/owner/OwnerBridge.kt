@@ -285,7 +285,7 @@ object OwnerBridge {
             if (fullReconcile) applyReconcile(context, session, port, regs)
             // Prune under the session lock. Another profile may be offline or
             // listening on this profile's previous port.
-            if (prune && profile != null) {
+            if (prune && regs.complete && profile != null) {
                 for (token in store.tokensFor(profile) - regs.active.toSet()) {
                     unregisterToken(context, token)
                 }

@@ -4,6 +4,7 @@ import eu.nosini.unifiedshim.common.BridgeStatus
 import android.content.Context
 import eu.nosini.unifiedshim.App
 import eu.nosini.unifiedshim.common.Logx
+import eu.nosini.unifiedshim.common.Config
 import org.json.JSONObject
 
 /**
@@ -116,21 +117,32 @@ class OwnerStore internal constructor(context: Context) {
     }
 
     private fun load() {
-        try {
-            prefs.getString("endpoints", null)?.let { raw ->
-                val o = JSONObject(raw)
-                for (k in o.keys()) endpoints[k] = o.getString(k)
+        fun read(key: String, accept: (String, Any?) -> Boolean) {
+            val entries = runCatching { JSONObject(prefs.getString(key, "{}")!!) }.getOrNull()
+            if (entries == null) {
+                Logx.w("store", "invalid $key data")
+                return
             }
-            prefs.getString("ports", null)?.let { raw ->
-                val o = JSONObject(raw)
-                for (k in o.keys()) ports[k] = o.getInt(k)
+            for (token in entries.keys()) {
+                if (token.isEmpty() || !accept(token, entries.opt(token))) {
+                    Logx.w("store", "skipping invalid $key entry")
+                }
             }
-            prefs.getString("profiles", null)?.let { raw ->
-                val o = JSONObject(raw)
-                for (k in o.keys()) if (k in ports) profiles[k] = o.getString(k)
-            }
-        } catch (e: Exception) {
-            Logx.w("store", "corrupt owner preferences (${e.javaClass.simpleName})")
+        }
+        read("endpoints") { token, value ->
+            if (value !is String || value.isBlank()) return@read false
+            endpoints[token] = value
+            true
+        }
+        read("ports") { token, value ->
+            if (value !is Int || value !in Config.PORT_RANGE) return@read false
+            ports[token] = value
+            true
+        }
+        read("profiles") { token, value ->
+            if (token !in ports || value !is String || value.isBlank()) return@read false
+            profiles[token] = value
+            true
         }
     }
 

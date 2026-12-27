@@ -14,6 +14,7 @@ import eu.nosini.unifiedshim.distributor.EndpointStore
 import eu.nosini.unifiedshim.distributor.OwnerNudger
 import eu.nosini.unifiedshim.distributor.LinkActivity
 import eu.nosini.unifiedshim.distributor.RegisterReceiver
+import eu.nosini.unifiedshim.distributor.PackageRemovedReceiver
 import eu.nosini.unifiedshim.owner.NudgeListener
 import eu.nosini.unifiedshim.owner.OwnerListenerService
 import eu.nosini.unifiedshim.owner.OwnerPushReceiver
@@ -56,6 +57,7 @@ class App : Application() {
         fun gateComponentsForRole(context: Context) {
             val owner = RoleDetector.detect(context) == Role.OWNER
             setComponentEnabled(context, RegisterReceiver::class.java, !owner)
+            setComponentEnabled(context, PackageRemovedReceiver::class.java, !owner)
             setComponentEnabled(context, LinkActivity::class.java, !owner)
             setComponentEnabled(context, DistributorService::class.java, !owner)
             setComponentEnabled(context, OwnerPushReceiver::class.java, owner)
