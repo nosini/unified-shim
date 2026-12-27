@@ -15,6 +15,7 @@ object UnifiedPush {
     const val ACTION_NEW_ENDPOINT = "org.unifiedpush.android.connector.NEW_ENDPOINT"
     const val ACTION_REGISTRATION_FAILED = "org.unifiedpush.android.connector.REGISTRATION_FAILED"
     const val ACTION_UNREGISTERED = "org.unifiedpush.android.connector.UNREGISTERED"
+    const val ACTION_RAISE = "org.unifiedpush.android.connector.RAISE_TO_FOREGROUND"
     const val ACTION_MESSAGE = "org.unifiedpush.android.connector.MESSAGE"
 
     const val EXTRA_APPLICATION = "application"
