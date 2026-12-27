@@ -1,5 +1,6 @@
 package eu.nosini.unifiedshim.owner
 
+import eu.nosini.unifiedshim.common.BridgeStatus
 import android.content.Context
 import eu.nosini.unifiedshim.App
 import eu.nosini.unifiedshim.common.Logx
@@ -89,17 +90,19 @@ class OwnerStore internal constructor(context: Context) {
         profiles.remove(token)
         val portsChanged = ports.remove(token) != null
         outbox.forget(token)
+        BridgeStatus.changed()
         if (endpointsChanged) persistEndpoints()
         if (portsChanged) persistPorts()
     }
 
-    @Synchronized fun enqueue(push: PendingPush) = outbox.enqueue(push)
+    @Synchronized fun enqueue(push: PendingPush) = outbox.enqueue(push).also { BridgeStatus.changed() }
     @Synchronized fun pendingIds(tokens: Set<String>? = null) = outbox.ids(tokens)
     @Synchronized fun pendingPush(id: Long) = outbox.get(id)
-    @Synchronized fun removePending(id: Long) = outbox.remove(id)
+    @Synchronized fun removePending(id: Long) = outbox.remove(id).also { BridgeStatus.changed() }
     @Synchronized fun droppedCount() = outbox.droppedCount()
 
     private fun persistEndpoints() {
+        BridgeStatus.changed()
         val eps = JSONObject()
         endpoints.forEach { (k, v) -> eps.put(k, v) }
         prefs.edit().putString("endpoints", eps.toString()).apply()

@@ -33,6 +33,7 @@ class LoopbackServer(
     private val onLink: (BridgeLink) -> Unit,
     private val onLinkClosed: (BridgeLink) -> Unit,
     private val onBound: (Int) -> Unit = {},
+    private val onUnbound: () -> Unit = {},
 ) {
     private val lock = Any()
     private var acceptThread: Thread? = null
@@ -76,7 +77,10 @@ class LoopbackServer(
             } finally {
                 synchronized(lock) {
                     runCatching { ss.close() }
-                    if (serverSocket === ss) serverSocket = null
+                    if (serverSocket === ss) {
+                        serverSocket = null
+                        onUnbound()
+                    }
                 }
             }
         }
@@ -158,6 +162,7 @@ class LoopbackServer(
             acceptThread?.interrupt()
             acceptThread = null
             runCatching { serverSocket?.close() }
+            if (serverSocket != null) onUnbound()
             serverSocket = null
             peers.toMap().also { peers.clear() }
         }

@@ -1,5 +1,6 @@
 package eu.nosini.unifiedshim.owner
 
+import eu.nosini.unifiedshim.common.BridgeStatus
 import android.content.Context
 import eu.nosini.unifiedshim.common.Config
 import eu.nosini.unifiedshim.common.Logx
@@ -55,6 +56,9 @@ object OwnerBridge {
         val block: (Session) -> Unit,
         val onDone: () -> Unit,
     )
+
+    @Volatile var lastSweep: Map<Int, Boolean> = emptyMap()
+        private set
 
     private val sweepFailures = ConcurrentHashMap<Int, Int>()
 
@@ -216,6 +220,7 @@ object OwnerBridge {
         val ownerListenerPort = cfg.ownerListenerPort
         val known = cfg.ownerBridgePorts.filter { it != ownerListenerPort }
         val ports = (known + Config.PORT_SCAN_RANGE).distinct() - ownerListenerPort
+        val results = linkedMapOf<Int, Boolean>()
         val prune = batch.any { it.expectedToken == null }
         for (port in ports) {
             val regs = runSession(
@@ -229,6 +234,7 @@ object OwnerBridge {
                     }
                 }
             }
+            results[port] = regs != null
             if (regs != null) {
                 sweepFailures.remove(port)
             } else if (port in known) {
@@ -241,6 +247,8 @@ object OwnerBridge {
                 }
             }
         }
+        lastSweep = results
+        BridgeStatus.changed()
     }
 
     // ---- session machinery ----

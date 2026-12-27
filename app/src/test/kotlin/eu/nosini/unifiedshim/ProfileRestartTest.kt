@@ -71,4 +71,12 @@ class ProfileRestartTest {
         assertEquals(android.app.Service.START_NOT_STICKY, DistributorService().onStartCommand(null, 0, 1))
         assertEquals(android.app.Service.START_NOT_STICKY, OwnerListenerService().onStartCommand(null, 0, 1))
     }
+
+    @Test fun rememberedPortIsNotDisplayedAsListening() {
+        Config(app).bridgePort = 28475
+        Robolectric.buildActivity(MainActivity::class.java).create().start().use { activity ->
+            val root = activity.get().findViewById<android.view.View>(android.R.id.content)
+            assertTrue(shadowOf(root).innerText().contains("Bridge port: not bound"))
+        }
+    }
 }

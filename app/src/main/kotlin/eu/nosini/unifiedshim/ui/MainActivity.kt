@@ -1,5 +1,6 @@
 package eu.nosini.unifiedshim.ui
 
+import eu.nosini.unifiedshim.common.BridgeStatus
 import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
@@ -31,6 +32,7 @@ import eu.nosini.unifiedshim.role.RoleDetector
 import eu.nosini.unifiedshim.role.ServiceLauncher
 import org.unifiedpush.android.connector.UnifiedPush
 import java.lang.ref.WeakReference
+import java.util.concurrent.Executors
 
 /**
  * Status + control screen. Built in code to avoid layout resources. The owner
@@ -83,8 +85,33 @@ class MainActivity : Activity() {
         refresh()
     }
 
+    private var observing = false
+    private val statusChanged: () -> Unit = {
+        val role = RoleDetector.detect(this)
+        status.text = buildStatus(role)
+        if (role == Role.OWNER) {
+            val store = OwnerStore.get(this)
+            statusWorker.execute {
+                val counts = "Queued pushes: ${store.pendingIds().size}   Dropped: ${store.droppedCount()}"
+                runOnUiThread {
+                    if (observing && counts != queueStatus) {
+                        queueStatus = counts
+                        status.text = buildStatus(role)
+                    }
+                }
+            }
+        }
+    }
+
+    private companion object {
+        val statusWorker = Executors.newSingleThreadExecutor { Thread(it, "queue-status").apply { isDaemon = true } }
+    }
+
     override fun onStart() {
         super.onStart()
+        observing = true
+        BridgeStatus.subscribe(statusChanged)
+        statusChanged()
         // While the owner screen is open, host the nudge listener so a distributor's
         // announce lands with no FGS. applicationContext so the server never references
         // the activity; the "activity" holder is released in onStop.
@@ -95,6 +122,8 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        observing = false
+        BridgeStatus.unsubscribe(statusChanged)
         super.onStop()
         NudgeListener.release("activity")
     }
@@ -204,8 +233,8 @@ class MainActivity : Activity() {
         appendLine()
         when (role) {
             Role.PRIVATE -> {
-                val cfg = Config(this@MainActivity)
-                appendLine("Bridge port: ${cfg.bridgePort} (auto)")
+                appendLine("Bridge port: ${DistributorService.listeningPort ?: "not bound"}")
+                if (DistributorService.startFailed) appendLine("Foreground start failed. Tap Start to retry.")
                 appendLine("Service running: ${DistributorService.running}")
                 val store = EndpointStore.get(this@MainActivity)
                 appendLine("Registrations (${store.all().size}):")
@@ -225,6 +254,16 @@ class MainActivity : Activity() {
                         "Auto-provision listener: ON 127.0.0.1:${cfg.ownerListenerPort} (running=${OwnerListenerService.running})"
                     else "Auto-provision listener: OFF (manual provisioning)"
                 )
+                if (OwnerListenerService.startFailed && cfg.ownerListenerEnabled) {
+                    appendLine("Auto-provision service failed to start")
+                }
+                appendLine("Nudge listener: ${if (NudgeListener.listening) "listening" else "not bound"}")
+                if (OwnerBridge.lastSweep.isNotEmpty()) {
+                    appendLine("Last sync:")
+                    OwnerBridge.lastSweep.forEach { (port, answered) ->
+                        appendLine("  :$port ${if (answered) "answered" else "no response"}")
+                    }
+                }
                 appendLine("ntfy distributor: ${OwnerConnector.selected(this@MainActivity) ?: "(none selected)"}")
                 val store = OwnerStore.get(this@MainActivity)
                 appendLine(queueStatus)
@@ -243,11 +282,8 @@ class MainActivity : Activity() {
         val activity = WeakReference(this)
         Thread {
             OwnerBridge.reconcile(appContext) {
-                val store = OwnerStore.get(appContext)
-                val counts = "Queued pushes: ${store.pendingIds().size}   Dropped: ${store.droppedCount()}"
                 val a = activity.get() ?: return@reconcile
                 a.runOnUiThread {
-                    a.queueStatus = counts
                     a.refreshAfterReconcile()
                 }
             }

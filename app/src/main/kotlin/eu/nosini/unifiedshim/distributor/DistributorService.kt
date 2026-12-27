@@ -1,5 +1,6 @@
 package eu.nosini.unifiedshim.distributor
 
+import eu.nosini.unifiedshim.common.BridgeStatus
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -35,10 +36,12 @@ class DistributorService : Service() {
         super.onCreate()
         if (!Notifications.promote(this, Notifications.NOTIF_ID, "Push bridge active")) {
             startFailed = true
+            BridgeStatus.changed()
             return
         }
         startFailed = false
         running = true
+        BridgeStatus.changed()
         val store = EndpointStore.get(this)
         controller = DistributorController(store, AppMessenger(this), nudgeOwner = ::nudgeOwnerAsync)
         server = LoopbackServer(
@@ -58,7 +61,13 @@ class DistributorService : Service() {
                 helloRejected.remove(link)
                 controller.onOwnerLinkClosed(link)
             },
+            onUnbound = {
+                listeningPort = null
+                BridgeStatus.changed()
+            },
             onBound = { boundPort ->
+                listeningPort = boundPort
+                BridgeStatus.changed()
                 // Persist the auto-assigned port and ALWAYS announce it on every
                 // successful bind: that is what tells the owner this profile's current
                 // port (replaces the old pending-work-only startup nudge).
@@ -126,6 +135,7 @@ class DistributorService : Service() {
 
     override fun onDestroy() {
         running = false
+        BridgeStatus.changed()
         if (::server.isInitialized) server.stop()
         super.onDestroy()
     }
@@ -133,6 +143,9 @@ class DistributorService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        @Volatile var listeningPort: Int? = null
+            private set
+
         /** Best-effort: whether the FGS is currently up in this process (status UI). */
         @Volatile var startFailed = false
             private set

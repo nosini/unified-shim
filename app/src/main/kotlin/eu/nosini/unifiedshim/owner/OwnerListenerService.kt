@@ -1,5 +1,6 @@
 package eu.nosini.unifiedshim.owner
 
+import eu.nosini.unifiedshim.common.BridgeStatus
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -24,10 +25,12 @@ class OwnerListenerService : Service() {
         super.onCreate()
         if (!Notifications.promote(this, Notifications.NOTIF_ID_OWNER, "Auto-provision listener active")) {
             startFailed = true
+            BridgeStatus.changed()
             return
         }
         startFailed = false
         running = true
+        BridgeStatus.changed()
         NudgeListener.acquire(applicationContext, "fgs")
     }
 
@@ -36,6 +39,7 @@ class OwnerListenerService : Service() {
 
     override fun onDestroy() {
         running = false
+        BridgeStatus.changed()
         NudgeListener.release("fgs")
         super.onDestroy()
     }

@@ -1,5 +1,6 @@
 package eu.nosini.unifiedshim.owner
 
+import eu.nosini.unifiedshim.common.BridgeStatus
 import android.content.Context
 import eu.nosini.unifiedshim.common.Config
 import eu.nosini.unifiedshim.common.Logx
@@ -30,6 +31,9 @@ object NudgeListener {
     private val nudges = NudgeQueue(Executors.newFixedThreadPool(2) { task ->
         Thread(task, "owner-nudge-reconcile").apply { isDaemon = true }
     })
+
+    @Volatile var listening = false
+        private set
 
     private val lock = Any()
     private val holders = mutableSetOf<String>()
@@ -63,6 +67,8 @@ object NudgeListener {
         server = LoopbackServer(
             context = context,
             candidates = { listOf(port) },
+            onBound = { listening = true; BridgeStatus.changed() },
+            onUnbound = { listening = false; BridgeStatus.changed() },
             onFrame = { frame, link -> onServerFrame(context, frame, link) },
             onLink = { Logx.i("ownerL", "distributor connected, awaiting HELLO") },
             onLinkClosed = { link ->

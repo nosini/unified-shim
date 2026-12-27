@@ -221,6 +221,8 @@ class OwnerConnectorTest {
             assertEquals(port, owner.portFor("private"))
             cfg.ownerBridgePorts = listOf(Config.BRIDGE_PORT, port)
             sweep("private-space")
+            assertEquals(true, OwnerBridge.lastSweep[port])
+            assertEquals(false, OwnerBridge.lastSweep[Config.BRIDGE_PORT])
             assertNull(owner.portFor("private"))
             assertTrue(owner.pendingIds().isEmpty())
         } finally {

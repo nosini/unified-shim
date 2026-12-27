@@ -1,5 +1,6 @@
 package eu.nosini.unifiedshim.distributor
 
+import eu.nosini.unifiedshim.common.BridgeStatus
 import android.content.Context
 import eu.nosini.unifiedshim.common.Logx
 import eu.nosini.unifiedshim.transport.protocol.Protocol
@@ -105,6 +106,7 @@ class EndpointStore internal constructor(context: Context) {
     }
 
     private fun persist() {
+        BridgeStatus.changed()
         val regs = JSONObject()
         for (reg in byToken.values) {
             regs.put(reg.token, JSONObject().put("app", reg.app).putOpt("endpoint", reg.endpoint))
