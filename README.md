@@ -327,6 +327,9 @@ won't pair. Switching signing (e.g. from an earlier debug install) requires an
 **uninstall first** in each profile (`adb uninstall [--user N] eu.nosini.unifiedshim`),
 since Android won't update across different signers.
 
+The bridge uses the current signing certificate. A signing key rotation requires
+updating all profiles together, even if Android accepts the signing lineage.
+
 ### Upgrading from 0.5.0
 
 Update every profile together. Version 0.6.0 uses bridge protocol v3 and a

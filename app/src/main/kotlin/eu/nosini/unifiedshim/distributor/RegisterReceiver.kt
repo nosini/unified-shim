@@ -27,15 +27,11 @@ class RegisterReceiver : BroadcastReceiver() {
         val store = EndpointStore.get(context)
         when (action) {
             UnifiedPush.ACTION_REGISTER -> {
-                val token = intent.getStringExtra(UnifiedPush.EXTRA_TOKEN)
+                val token = intent.getStringExtra(UnifiedPush.EXTRA_TOKEN) ?: return
+                if (token.toByteArray().size !in 1..100) return
                 val app = UnifiedPush.applicationOf(intent)
-                if (token != null) {
-                    if (app != null) {
-                        store.putPending(token, app)
-                    } else {
-                        Logx.w("recv", "REGISTER token=$token has no resolvable app package")
-                    }
-                }
+                if (app == null) return
+                store.putPending(token, app)
             }
         }
 

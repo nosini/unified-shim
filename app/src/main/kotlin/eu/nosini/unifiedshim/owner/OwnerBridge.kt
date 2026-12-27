@@ -259,8 +259,7 @@ object OwnerBridge {
     ): Protocol.Registrations? = synchronized(portLock(port)) {
         val session = openSession(context, port, connectTimeoutMs)
             ?: return@synchronized null
-        // Handshake succeeded → a real, signed distributor lives on this port; learn
-        // it so later reconciles dial it directly even if we found it only by scanning.
+        // Remember successful handshakes as hints for later sweeps.
         Config.addOwnerBridgePort(context, port)
         try {
             val gotSnapshot = session.regsLatch.await(REGS_TIMEOUT_MS, TimeUnit.MILLISECONDS)
@@ -348,7 +347,7 @@ object OwnerBridge {
         for (id in store.pendingIds(activeTokens)) {
             if (!session.link.isOpen) break
             val push = store.pendingPush(id) ?: continue
-            if (Protocol.pushBodySize(push.token, push.payload) > Frame.MAX_FRAME - 1) {
+            if (!Protocol.fitsPush(push.token, push.payload)) {
                 Logx.w("owner", "dropping oversized push msgId=$id")
                 store.removePending(id)
                 continue

@@ -2,6 +2,7 @@ package eu.nosini.unifiedshim.transport.protocol
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 
@@ -95,15 +96,19 @@ object Protocol {
 
     // ---- data (binary) ----
 
-    /** Body size of a [push] frame, for rejecting payloads that would exceed
-     *  [Frame.MAX_FRAME] before allocating/sending them. */
-    fun pushBodySize(token: String, payload: ByteArray): Int =
-        8 + 2 + token.toByteArray(StandardCharsets.UTF_8).size + payload.size
+    private const val PUSH_HEADER = 10
+
+    private fun fitsPush(tokenBytes: Int, payloadBytes: Int) =
+        tokenBytes <= 0xffff && payloadBytes <= Frame.MAX_FRAME - 1 - PUSH_HEADER - tokenBytes
+
+    fun fitsPush(token: String, payload: ByteArray) =
+        fitsPush(token.toByteArray(StandardCharsets.UTF_8).size, payload.size)
 
     /** PUSH body: [int64 msgId][int16 tokenLen][token utf8][payload...]. */
     fun push(msgId: Long, token: String, payload: ByteArray): Frame {
         val tokenBytes = token.toByteArray(StandardCharsets.UTF_8)
-        val buf = ByteBuffer.allocate(8 + 2 + tokenBytes.size + payload.size)
+        require(fitsPush(tokenBytes.size, payload.size)) { "oversized PUSH token or payload" }
+        val buf = ByteBuffer.allocate(PUSH_HEADER + tokenBytes.size + payload.size)
         buf.putLong(msgId)
         buf.putShort(tokenBytes.size.toShort())
         buf.put(tokenBytes)
@@ -115,8 +120,10 @@ object Protocol {
 
     fun parsePush(frame: Frame): PushMsg {
         val buf = ByteBuffer.wrap(frame.body)
+        if (buf.remaining() < PUSH_HEADER) throw IOException("truncated PUSH header")
         val msgId = buf.long
         val tokenLen = buf.short.toInt() and 0xFFFF
+        if (tokenLen > buf.remaining()) throw IOException("truncated PUSH token")
         val tokenBytes = ByteArray(tokenLen).also { buf.get(it) }
         val payload = ByteArray(buf.remaining()).also { buf.get(it) }
         return PushMsg(msgId, String(tokenBytes, StandardCharsets.UTF_8), payload)

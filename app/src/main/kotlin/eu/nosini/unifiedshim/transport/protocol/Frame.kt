@@ -28,6 +28,7 @@ class Frame(val type: Byte, val body: ByteArray) {
     }
 
     fun write(output: DataOutputStream) {
+        if (body.size >= MAX_FRAME) throw IOException("oversized frame body: ${body.size}")
         output.writeInt(body.size + 1)
         output.writeByte(type.toInt())
         output.write(body)

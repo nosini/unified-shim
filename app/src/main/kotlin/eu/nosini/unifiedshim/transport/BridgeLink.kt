@@ -81,7 +81,9 @@ class BridgeLink(
                 if (!closed.get()) onFrame(frame, this)
             }
         } catch (e: Exception) {
-            if (!closed.get()) Logx.d("link", "reader ended: ${e.message}")
+            if (!closed.get() && e !is java.io.EOFException) {
+                Logx.w("link", "reader ended: ${e.javaClass.simpleName}")
+            }
         } finally {
             close()
         }

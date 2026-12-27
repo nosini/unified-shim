@@ -65,7 +65,8 @@ object Auth {
         val info = context.packageManager.getPackageInfo(
             context.packageName, PackageManager.GET_SIGNING_CERTIFICATES,
         )
-        val signer = info.signingInfo!!.apkContentsSigners.first().toByteArray()
+        val signer = info.signingInfo?.apkContentsSigners?.singleOrNull()?.toByteArray()
+            ?: error("expected one current APK signer")
         return MessageDigest.getInstance("SHA-256").digest(signer)
     }
 
