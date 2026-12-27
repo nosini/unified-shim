@@ -39,12 +39,6 @@ class DistributorController(
         override fun removeEldestEntry(eldest: Map.Entry<Long, Boolean>): Boolean = size > 1024
     }
 
-    @Synchronized private fun alreadyDelivered(msgId: Long): Boolean = delivered.containsKey(msgId)
-
-    @Synchronized private fun markDelivered(msgId: Long) {
-        delivered[msgId] = true
-    }
-
     // ---- owner link lifecycle ----
 
     /** Called after HELLO/HELLO_ACK completes for the owner link. */
@@ -148,25 +142,19 @@ class DistributorController(
             l.send(Protocol.pushAck(push.msgId))
             return
         }
-        // Duplicate re-delivery: re-ack so the owner stops retrying, but don't
-        // broadcast again.
-        if (alreadyDelivered(push.msgId)) {
-            Logx.d("dist", "duplicate push msgId=${push.msgId}, re-acking")
-            l.send(Protocol.pushAck(push.msgId))
-            return
+        // A replaced link may still be dispatching. Only acknowledge the
+        // duplicate once its original broadcast has returned successfully.
+        synchronized(delivered) {
+            if (!delivered.containsKey(push.msgId)) {
+                val reg = store.byToken(push.token)
+                if (reg == null) {
+                    Logx.w("dist", "push for unknown token")
+                } else {
+                    messenger.message(reg.app, reg.token, push.payload, push.msgId)
+                    delivered[push.msgId] = true
+                }
+            }
         }
-        val reg = store.byToken(push.token)
-        if (reg == null) {
-            // Undeliverable (that app not/no-longer registered). Ack anyway so the
-            // owner drops it instead of retrying forever.
-            Logx.w("dist", "push for unknown token")
-            l.send(Protocol.pushAck(push.msgId))
-            return
-        }
-        // Dispatch first, then mark delivered and ack — acking before the broadcast
-        // would let the owner drop the payload before we've handed it to the app.
-        messenger.message(reg.app, reg.token, push.payload, push.msgId)
-        markDelivered(push.msgId)
         l.send(Protocol.pushAck(push.msgId))
     }
 }

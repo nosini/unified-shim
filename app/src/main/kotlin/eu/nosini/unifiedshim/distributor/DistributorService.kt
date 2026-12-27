@@ -2,6 +2,7 @@ package eu.nosini.unifiedshim.distributor
 
 import eu.nosini.unifiedshim.common.BridgeStatus
 import android.app.Service
+import eu.nosini.unifiedshim.App
 import android.content.Context
 import android.content.Intent
 import android.os.IBinder
@@ -42,8 +43,7 @@ class DistributorService : Service() {
         startFailed = false
         running = true
         BridgeStatus.changed()
-        val store = EndpointStore.get(this)
-        controller = DistributorController(store, AppMessenger(this), nudgeOwner = ::nudgeOwnerAsync)
+        controller = (application as App).distributorController
         server = LoopbackServer(
             context = this,
             // Candidate order = the persisted last-bound port first, then the rest of
@@ -73,15 +73,10 @@ class DistributorService : Service() {
                 // port (replaces the old pending-work-only startup nudge).
                 Config(this).bridgePort = boundPort
                 Logx.i("dist", "bound loopback listener on :$boundPort; announcing to owner")
-                nudgeOwnerAsync()
+                OwnerNudger.schedule(this)
             },
         )
         server.start()
-    }
-
-    /** Fire OwnerNudger off the main thread — it does a blocking loopback round-trip. */
-    private fun nudgeOwnerAsync() {
-        Thread({ OwnerNudger.nudge(this) }, "owner-nudge").apply { isDaemon = true }.start()
     }
 
     /**
@@ -109,29 +104,8 @@ class DistributorService : Service() {
         controller.onFrame(frame, link)
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!::controller.isInitialized) return START_NOT_STICKY
-        when (intent?.action) {
-            UnifiedPush.ACTION_REGISTER -> {
-                val token = intent.getStringExtra(UnifiedPush.EXTRA_TOKEN)
-                if (token != null) {
-                    val app = UnifiedPush.applicationOf(intent)
-                    if (app != null) {
-                        controller.onRegister(token, app)
-                    } else {
-                        Logx.w("dist", "REGISTER has no resolvable app package")
-                    }
-                }
-            }
-            UnifiedPush.ACTION_UNREGISTER -> {
-                intent.getStringExtra(UnifiedPush.EXTRA_TOKEN)?.let { controller.onUnregister(it) }
-            }
-            UnifiedPush.ACTION_MESSAGE_ACK -> {
-                // App-level ack. We already acked the owner on receipt; ignore.
-            }
-        }
-        return START_STICKY
-    }
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int =
+        if (::controller.isInitialized) START_STICKY else START_NOT_STICKY
 
     override fun onDestroy() {
         running = false

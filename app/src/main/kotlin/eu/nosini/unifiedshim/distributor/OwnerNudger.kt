@@ -7,6 +7,9 @@ import eu.nosini.unifiedshim.role.Role
 import eu.nosini.unifiedshim.transport.ClientHello
 import eu.nosini.unifiedshim.transport.loopback.LoopbackClient
 import eu.nosini.unifiedshim.transport.protocol.Protocol
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * Distributor-side one-shot nudge to the optional owner auto-provision listener.
@@ -20,7 +23,20 @@ object OwnerNudger {
 
     private const val ACK_TIMEOUT_MS = 3_000L
 
-    fun nudge(context: Context) {
+    // Every nudge requests a complete snapshot. One queued follow-up covers
+    // all changes while a previous nudge is blocked on the listener.
+    private val worker = ThreadPoolExecutor(
+        1, 1, 0, TimeUnit.MILLISECONDS, ArrayBlockingQueue(1),
+        { task -> Thread(task, "owner-nudge").apply { isDaemon = true } },
+        ThreadPoolExecutor.DiscardPolicy(),
+    )
+
+    fun schedule(context: Context) {
+        val app = context.applicationContext
+        worker.execute { if (DistributorService.running) nudge(app) }
+    }
+
+    private fun nudge(context: Context) {
         val cfg = Config(context)
         val ownerPort = cfg.ownerNudgePort
         if (ownerPort !in Config.PORT_RANGE) {

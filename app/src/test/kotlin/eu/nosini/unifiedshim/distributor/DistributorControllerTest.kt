@@ -68,4 +68,26 @@ class DistributorControllerTest {
             assertEquals(id, Protocol.parseJson(ack).getLong("msgId"))
         }
     }
+
+    @Test fun concurrentDuplicatesDispatchOnlyOnce() {
+        controller.onRegister("live", "test.app")
+        val frame = Protocol.push(7, "live", byteArrayOf(1))
+        val barrier = java.util.concurrent.CyclicBarrier(4)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        try {
+            val workers = List(4) {
+                pool.submit {
+                    barrier.await(3, java.util.concurrent.TimeUnit.SECONDS)
+                    controller.onFrame(frame, link)
+                }
+            }
+            workers.forEach { it.get(5, java.util.concurrent.TimeUnit.SECONDS) }
+        } finally {
+            pool.shutdownNow()
+        }
+        val messages = shadowOf(app).broadcastIntents.filter { it.action == UnifiedPush.ACTION_MESSAGE }
+        assertEquals(1, messages.size)
+        val input = DataInputStream(output.toByteArray().inputStream())
+        repeat(4) { assertEquals(Protocol.PUSH_ACK, eu.nosini.unifiedshim.transport.protocol.Frame.read(input).type) }
+    }
 }

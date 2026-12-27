@@ -78,7 +78,7 @@ OwnerPushReceiver (our connector, woken on demand)    DistributorController
 
 **Registration / provisioning** — a UP app registers with the distributor:
 
-1. `RegisterReceiver` (REGISTER, advertises us as a distributor) → `DistributorService`.
+1. `RegisterReceiver` passes the registration to the shared controller before starting the listener service.
 2. `DistributorController` stores a *pending* registration keyed by the connector
    `token`. It can't reach a sleeping owner, so the endpoint is provisioned the
    next time the owner runs — **or, with [auto-provision](#auto-provision-optional)

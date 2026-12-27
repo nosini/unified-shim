@@ -7,7 +7,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import eu.nosini.unifiedshim.common.Config
 import eu.nosini.unifiedshim.common.Notifications
+import eu.nosini.unifiedshim.distributor.AppMessenger
+import eu.nosini.unifiedshim.distributor.DistributorController
 import eu.nosini.unifiedshim.distributor.DistributorService
+import eu.nosini.unifiedshim.distributor.EndpointStore
+import eu.nosini.unifiedshim.distributor.OwnerNudger
 import eu.nosini.unifiedshim.distributor.LinkActivity
 import eu.nosini.unifiedshim.distributor.RegisterReceiver
 import eu.nosini.unifiedshim.owner.NudgeListener
@@ -19,6 +23,12 @@ import eu.nosini.unifiedshim.role.RoleDetector
 
 class App : Application() {
     internal val ownerStore by lazy { OwnerStore(this) }
+    internal val endpointStore by lazy { EndpointStore(this) }
+    internal val distributorController by lazy {
+        DistributorController(endpointStore, AppMessenger(this)) {
+            if (DistributorService.running) OwnerNudger.schedule(this)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()

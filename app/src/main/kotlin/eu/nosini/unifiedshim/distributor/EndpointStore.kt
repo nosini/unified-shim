@@ -2,6 +2,7 @@ package eu.nosini.unifiedshim.distributor
 
 import eu.nosini.unifiedshim.common.BridgeStatus
 import android.content.Context
+import eu.nosini.unifiedshim.App
 import eu.nosini.unifiedshim.common.Logx
 import eu.nosini.unifiedshim.transport.protocol.Protocol
 import org.json.JSONArray
@@ -136,11 +137,6 @@ class EndpointStore internal constructor(context: Context) {
     }
 
     companion object {
-        @Volatile private var instance: EndpointStore? = null
-
-        fun get(context: Context): EndpointStore =
-            instance ?: synchronized(this) {
-                instance ?: EndpointStore(context.applicationContext).also { instance = it }
-            }
+        fun get(context: Context): EndpointStore = (context.applicationContext as App).endpointStore
     }
 }
