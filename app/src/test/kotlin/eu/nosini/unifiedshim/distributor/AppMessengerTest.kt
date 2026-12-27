@@ -58,4 +58,12 @@ class AppMessengerTest {
         AppMessenger(context).message("test.app", "token", byteArrayOf(1), 1)
         assertEquals(1, messages.size)
     }
+
+    @Test fun binaryPayloadIsSentOnlyOnceInTheParcel() {
+        val payload = byteArrayOf(-1, 0, 7)
+        AppMessenger(context).message("test.app", "token", payload, 1)
+        val message = messages.single()
+        assertArrayEquals(payload, message.getByteArrayExtra(UnifiedPush.EXTRA_BYTES_MESSAGE))
+        assertFalse(message.hasExtra("message"))
+    }
 }

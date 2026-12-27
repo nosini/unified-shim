@@ -407,6 +407,7 @@ Logs: `adb logcat -s ushim`.
 - **Binary-safe end to end.** Payloads are RFC 8291 (aes128gcm) encrypted; the
   `PUSH` frame and `EXTRA_BYTES_MESSAGE` keep them byte-exact, and connector 2.5.0
   reads them via `getByteArrayExtra`. The receiving app decrypts with its own key.
+  The bridge drops payloads over 64 KiB to leave room in Android’s shared Binder buffer.
 - **First provisioning of a new registration needs the owner app opened once** — the
   private side can't wake a sleeping owner. Subsequent pushes flow automatically.
   The optional [auto-provision](#auto-provision-optional) listener removes even this

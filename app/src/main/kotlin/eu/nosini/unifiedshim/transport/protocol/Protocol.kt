@@ -27,6 +27,8 @@ import java.nio.charset.StandardCharsets
  */
 object Protocol {
     const val VERSION = 3
+    // Leave room for extras and concurrent transactions in the shared Binder buffer.
+    const val MAX_PAYLOAD_BYTES = 64 * 1024
 
     const val HELLO: Byte = 0x01
     const val HELLO_ACK: Byte = 0x02

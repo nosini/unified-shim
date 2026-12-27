@@ -54,4 +54,18 @@ class DistributorControllerTest {
         assertEquals("pending", reply.getStringExtra(UnifiedPush.EXTRA_TOKEN))
         assertEquals("NETWORK", reply.getStringExtra(UnifiedPush.EXTRA_REASON))
     }
+
+    @Test fun oversizedPushIsAcknowledgedWithoutBroadcastAndNextPushStillWorks() {
+        controller.onRegister("live", "test.app")
+        controller.onFrame(Protocol.push(1, "live", ByteArray(65537)), link)
+        controller.onFrame(Protocol.push(2, "live", byteArrayOf(5)), link)
+        val messages = shadowOf(app).broadcastIntents.filter { it.action == UnifiedPush.ACTION_MESSAGE }
+        assertEquals("2", messages.single().getStringExtra(UnifiedPush.EXTRA_MESSAGE_ID))
+        val input = DataInputStream(output.toByteArray().inputStream())
+        for (id in 1L..2L) {
+            val ack = eu.nosini.unifiedshim.transport.protocol.Frame.read(input)
+            assertEquals(Protocol.PUSH_ACK, ack.type)
+            assertEquals(id, Protocol.parseJson(ack).getLong("msgId"))
+        }
+    }
 }

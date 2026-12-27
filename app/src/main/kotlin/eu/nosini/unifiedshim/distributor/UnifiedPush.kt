@@ -23,7 +23,6 @@ object UnifiedPush {
     const val EXTRA_PI = "pi"
     const val EXTRA_TOKEN = "token"
     const val EXTRA_ENDPOINT = "endpoint"
-    const val EXTRA_MESSAGE = "message"
     const val EXTRA_BYTES_MESSAGE = "bytesMessage"
     const val EXTRA_MESSAGE_ID = "id"
     const val EXTRA_REASON = "reason"

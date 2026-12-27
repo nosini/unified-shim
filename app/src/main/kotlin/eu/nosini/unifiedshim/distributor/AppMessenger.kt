@@ -8,7 +8,6 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import eu.nosini.unifiedshim.common.Logx
-import java.nio.charset.StandardCharsets
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -50,7 +49,6 @@ class AppMessenger(private val context: Context) {
             send(app, UnifiedPush.ACTION_MESSAGE) {
                 putExtra(UnifiedPush.EXTRA_TOKEN, token)
                 putExtra(UnifiedPush.EXTRA_BYTES_MESSAGE, payload)
-                putExtra(UnifiedPush.EXTRA_MESSAGE, String(payload, StandardCharsets.UTF_8))
                 putExtra(UnifiedPush.EXTRA_MESSAGE_ID, msgId.toString())
             }
         } finally {

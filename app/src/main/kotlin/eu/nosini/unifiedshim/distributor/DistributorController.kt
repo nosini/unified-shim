@@ -143,6 +143,11 @@ class DistributorController(
 
     private fun handlePush(frame: Frame, l: BridgeLink) {
         val push = Protocol.parsePush(frame)
+        if (push.payload.size > Protocol.MAX_PAYLOAD_BYTES) {
+            Logx.w("dist", "dropping oversized push (${push.payload.size}B)")
+            l.send(Protocol.pushAck(push.msgId))
+            return
+        }
         // Duplicate re-delivery: re-ack so the owner stops retrying, but don't
         // broadcast again.
         if (alreadyDelivered(push.msgId)) {

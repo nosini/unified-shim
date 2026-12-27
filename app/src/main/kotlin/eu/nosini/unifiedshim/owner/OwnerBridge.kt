@@ -61,6 +61,10 @@ object OwnerBridge {
 
     /** Inbound push from the ntfy app. Durably enqueued first, then flushed. */
     fun deliver(context: Context, token: String, payload: ByteArray) {
+        if (payload.size > Protocol.MAX_PAYLOAD_BYTES) {
+            Logx.w("owner", "dropping oversized push (${payload.size}B)")
+            return
+        }
         val msgId = nextMsgId()
         OwnerStore.get(context).enqueue(OwnerStore.PendingPush(msgId, token, payload))
         routeToken(context, token)
@@ -311,7 +315,9 @@ object OwnerBridge {
             for (p in store.peekPending()) {
                 if (!session.link.isOpen) break
                 if (p.token !in activeTokens) continue
-                if (Protocol.pushBodySize(p.token, p.payload) > Frame.MAX_FRAME - 1) {
+                if (p.payload.size > Protocol.MAX_PAYLOAD_BYTES ||
+                    Protocol.pushBodySize(p.token, p.payload) > Frame.MAX_FRAME - 1
+                ) {
                     Logx.w("owner", "dropping oversized push msgId=${p.msgId} (${p.payload.size}B payload)")
                     removed.add(p.msgId)
                     continue
