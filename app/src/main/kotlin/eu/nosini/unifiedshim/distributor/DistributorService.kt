@@ -111,7 +111,7 @@ class DistributorService : Service() {
                     if (app != null) {
                         controller.onRegister(token, app)
                     } else {
-                        Logx.w("dist", "REGISTER token=$token has no resolvable app package")
+                        Logx.w("dist", "REGISTER has no resolvable app package")
                     }
                 }
             }

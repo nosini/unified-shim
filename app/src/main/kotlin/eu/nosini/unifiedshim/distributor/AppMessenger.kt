@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit
 class AppMessenger(private val context: Context) {
 
     fun newEndpoint(app: String, token: String, endpoint: String) {
-        Logx.i("msg", "NEW_ENDPOINT -> $app token=$token")
+        Logx.i("msg", "NEW_ENDPOINT")
         send(app, UnifiedPush.ACTION_NEW_ENDPOINT) {
             putExtra(UnifiedPush.EXTRA_TOKEN, token)
             putExtra(UnifiedPush.EXTRA_ENDPOINT, endpoint)
@@ -27,7 +27,7 @@ class AppMessenger(private val context: Context) {
     }
 
     fun registrationFailed(app: String, token: String, reason: String) {
-        Logx.w("msg", "REGISTRATION_FAILED -> $app token=$token reason=$reason")
+        Logx.w("msg", "REGISTRATION_FAILED")
         send(app, UnifiedPush.ACTION_REGISTRATION_FAILED) {
             putExtra(UnifiedPush.EXTRA_TOKEN, token)
             putExtra(UnifiedPush.EXTRA_REASON, reason)
@@ -35,14 +35,14 @@ class AppMessenger(private val context: Context) {
     }
 
     fun unregistered(app: String, token: String) {
-        Logx.i("msg", "UNREGISTERED -> $app token=$token")
+        Logx.i("msg", "UNREGISTERED")
         send(app, UnifiedPush.ACTION_UNREGISTERED) {
             putExtra(UnifiedPush.EXTRA_TOKEN, token)
         }
     }
 
     fun message(app: String, token: String, payload: ByteArray, msgId: Long) {
-        Logx.i("msg", "MESSAGE -> $app token=$token ${payload.size}B id=$msgId")
+        Logx.i("msg", "MESSAGE ${payload.size}B id=$msgId")
         val binding = ForegroundBinding(context.applicationContext)
         try {
             binding.raise(app)

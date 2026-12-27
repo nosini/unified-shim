@@ -17,7 +17,6 @@ class RegisterReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
-        Logx.i("recv", "$action token=${intent.getStringExtra(UnifiedPush.EXTRA_TOKEN)}")
 
         // Backstop: persist NEW registrations directly to the shared store BEFORE
         // forwarding. If the FGS start below fails (background start restriction),

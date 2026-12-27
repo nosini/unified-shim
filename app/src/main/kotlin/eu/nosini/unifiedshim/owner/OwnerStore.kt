@@ -127,7 +127,7 @@ class OwnerStore internal constructor(context: Context) {
                 for (k in o.keys()) if (k in ports) profiles[k] = o.getString(k)
             }
         } catch (e: Exception) {
-            Logx.w("store", "corrupt owner prefs, starting empty: ${e.message}")
+            Logx.w("store", "corrupt owner preferences (${e.javaClass.simpleName})")
         }
     }
 

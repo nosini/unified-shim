@@ -129,7 +129,7 @@ class EndpointStore internal constructor(context: Context) {
                 for (i in 0 until arr.length()) deprovision.add(arr.getString(i))
             }
         } catch (e: Exception) {
-            Logx.w("store", "corrupt endpoint prefs, starting empty: ${e.message}")
+            Logx.w("store", "corrupt endpoint preferences (${e.javaClass.simpleName})")
         }
     }
 

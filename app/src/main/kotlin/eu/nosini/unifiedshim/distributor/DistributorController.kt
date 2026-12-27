@@ -125,7 +125,7 @@ class DistributorController(
         // pending so the next owner reconcile re-registers and a fresh NEW_ENDPOINT
         // reaches the app. Case (a): a genuine unregister confirmation -> clear it.
         if (store.resetToPending(token)) {
-            Logx.i("dist", "endpoint released upstream for active token=$token; will re-provision")
+            Logx.i("dist", "endpoint released upstream for active token, will re-provision")
         } else {
             store.confirmDeprovisioned(token)
         }
@@ -159,7 +159,7 @@ class DistributorController(
         if (reg == null) {
             // Undeliverable (that app not/no-longer registered). Ack anyway so the
             // owner drops it instead of retrying forever.
-            Logx.w("dist", "push for unknown token=${push.token}")
+            Logx.w("dist", "push for unknown token")
             l.send(Protocol.pushAck(push.msgId))
             return
         }

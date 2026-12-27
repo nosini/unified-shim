@@ -324,7 +324,7 @@ object OwnerBridge {
             if (endpoint != null) {
                 session.sendEndpoint(token, endpoint)
             } else if (!OwnerConnector.register(context, token)) {
-                Logx.w("owner", "no ntfy distributor selected; cannot provision token=$token")
+                Logx.w("owner", "no ntfy distributor selected; cannot provision registration")
             }
         }
         for (token in regs.deprovision) {

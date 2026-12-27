@@ -13,6 +13,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowLog
 import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
@@ -65,5 +66,19 @@ class AppMessengerTest {
         val message = messages.single()
         assertArrayEquals(payload, message.getByteArrayExtra(UnifiedPush.EXTRA_BYTES_MESSAGE))
         assertFalse(message.hasExtra("message"))
+    }
+
+    @Test fun deliveryLogsDoNotExposeTokensOrTargetApps() {
+        val token = "unique-registration-token"
+        val target = "test.app"
+        val messenger = AppMessenger(context)
+        messenger.newEndpoint(target, token, "https://example.org/secret")
+        messenger.registrationFailed(target, token, "INTERNAL_ERROR")
+        messenger.message(target, token, byteArrayOf(1), 2)
+        messenger.unregistered(target, token)
+        val logs = ShadowLog.getLogsForTag("ushim").joinToString { it.msg }
+        assertFalse(logs.contains(token))
+        assertFalse(logs.contains(target))
+        assertFalse(logs.contains("example.org"))
     }
 }
