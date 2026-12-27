@@ -56,4 +56,19 @@ class ProfileRestartTest {
         App.switchRole(app, Role.PRIVATE)
         assertEquals(OwnerListenerService::class.java.name, shadowOf(app).nextStoppedService.component?.className)
     }
+
+    @Test fun rejectedStartDoesNotEnableAutoProvision() {
+        val denied = object : android.content.ContextWrapper(app) {
+            override fun startForegroundService(service: Intent): android.content.ComponentName {
+                throw SecurityException("restricted")
+            }
+        }
+        assertFalse(OwnerListenerService.setEnabled(denied, true))
+        assertFalse(Config(app).ownerListenerEnabled)
+    }
+
+    @Test fun failedPromotionDoesNotRestartUninitializedServices() {
+        assertEquals(android.app.Service.START_NOT_STICKY, DistributorService().onStartCommand(null, 0, 1))
+        assertEquals(android.app.Service.START_NOT_STICKY, OwnerListenerService().onStartCommand(null, 0, 1))
+    }
 }

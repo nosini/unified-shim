@@ -176,8 +176,10 @@ class MainActivity : Activity() {
     private fun toggleOwnerListener() {
         val cfg = Config(this)
         val enable = !cfg.ownerListenerEnabled
-        cfg.ownerListenerEnabled = enable
-        if (enable) OwnerListenerService.ensureStarted(this) else OwnerListenerService.stop(this)
+        if (!OwnerListenerService.setEnabled(this, enable)) {
+            toast("Could not change the auto-provision listener")
+            return
+        }
         toast(if (enable) "Auto-provision listener enabled" else "Auto-provision listener disabled")
         refresh()
     }

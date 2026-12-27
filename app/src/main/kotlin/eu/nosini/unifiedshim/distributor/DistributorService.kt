@@ -3,7 +3,6 @@ package eu.nosini.unifiedshim.distributor
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
 import android.os.IBinder
 import eu.nosini.unifiedshim.common.Config
 import eu.nosini.unifiedshim.common.Logx
@@ -34,12 +33,11 @@ class DistributorService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        startForeground(
-            Notifications.NOTIF_ID,
-            Notifications.build(this, "Push bridge active"),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
-        )
-
+        if (!Notifications.promote(this, Notifications.NOTIF_ID, "Push bridge active")) {
+            startFailed = true
+            return
+        }
+        startFailed = false
         running = true
         val store = EndpointStore.get(this)
         controller = DistributorController(store, AppMessenger(this), nudgeOwner = ::nudgeOwnerAsync)
@@ -103,6 +101,7 @@ class DistributorService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!::controller.isInitialized) return START_NOT_STICKY
         when (intent?.action) {
             UnifiedPush.ACTION_REGISTER -> {
                 val token = intent.getStringExtra(UnifiedPush.EXTRA_TOKEN)
@@ -127,7 +126,7 @@ class DistributorService : Service() {
 
     override fun onDestroy() {
         running = false
-        server.stop()
+        if (::server.isInitialized) server.stop()
         super.onDestroy()
     }
 
@@ -135,6 +134,9 @@ class DistributorService : Service() {
 
     companion object {
         /** Best-effort: whether the FGS is currently up in this process (status UI). */
+        @Volatile var startFailed = false
+            private set
+
         @Volatile var running = false
             private set
 

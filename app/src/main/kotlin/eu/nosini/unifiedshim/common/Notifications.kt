@@ -4,6 +4,9 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Service
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.content.Context
 import android.content.Intent
 import eu.nosini.unifiedshim.ui.MainActivity
@@ -29,7 +32,23 @@ object Notifications {
         }
     }
 
-    fun build(context: Context, text: String): Notification {
+    fun promote(service: Service, id: Int, text: String): Boolean {
+        return try {
+            val notification = build(service, text)
+            if (Build.VERSION.SDK_INT >= 34) {
+                service.startForeground(id, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                service.startForeground(id, notification)
+            }
+            true
+        } catch (e: RuntimeException) {
+            Logx.e("service", "foreground promotion failed", e)
+            service.stopSelf()
+            false
+        }
+    }
+
+    private fun build(context: Context, text: String): Notification {
         ensureChannel(context)
         val tap = PendingIntent.getActivity(
             context, 0,

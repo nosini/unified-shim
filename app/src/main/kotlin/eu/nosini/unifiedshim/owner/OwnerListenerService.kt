@@ -3,8 +3,9 @@ package eu.nosini.unifiedshim.owner
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
 import android.os.IBinder
+import eu.nosini.unifiedshim.common.Config
+import eu.nosini.unifiedshim.common.Logx
 import eu.nosini.unifiedshim.common.Notifications
 
 /**
@@ -21,16 +22,17 @@ class OwnerListenerService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        startForeground(
-            Notifications.NOTIF_ID_OWNER,
-            Notifications.build(this, "Auto-provision listener active"),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
-        )
+        if (!Notifications.promote(this, Notifications.NOTIF_ID_OWNER, "Auto-provision listener active")) {
+            startFailed = true
+            return
+        }
+        startFailed = false
         running = true
         NudgeListener.acquire(applicationContext, "fgs")
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int =
+        if (running) START_STICKY else START_NOT_STICKY
 
     override fun onDestroy() {
         running = false
@@ -42,11 +44,25 @@ class OwnerListenerService : Service() {
 
     companion object {
         /** Best-effort: whether the listener FGS is currently up in this process. */
+        @Volatile var startFailed = false
+            private set
+
         @Volatile var running = false
             private set
 
+        fun setEnabled(context: Context, enable: Boolean): Boolean {
+            return try {
+                if (enable) ensureStarted(context) else stop(context)
+                Config(context).ownerListenerEnabled = enable
+                true
+            } catch (e: RuntimeException) {
+                Logx.e("ownerL", "could not change listener state", e)
+                false
+            }
+        }
+
         fun ensureStarted(context: Context) {
-            context.startForegroundService(Intent(context, OwnerListenerService::class.java))
+            checkNotNull(context.startForegroundService(Intent(context, OwnerListenerService::class.java)))
         }
 
         fun stop(context: Context) {
