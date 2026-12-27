@@ -11,6 +11,10 @@ class Config(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences("unifiedshim", Context.MODE_PRIVATE)
 
+    var selectedDistributor: String?
+        get() = prefs.getString("selected_distributor", null)
+        set(value) = prefs.edit().putString("selected_distributor", value).apply()
+
     /** Override automatic role detection. null = auto. */
     var forcedRole: Role?
         get() = prefs.getString(KEY_FORCED_ROLE, null)?.let { runCatching { Role.valueOf(it) }.getOrNull() }

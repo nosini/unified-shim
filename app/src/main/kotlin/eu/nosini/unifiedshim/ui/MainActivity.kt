@@ -22,6 +22,7 @@ import eu.nosini.unifiedshim.common.Logx
 import eu.nosini.unifiedshim.distributor.DistributorService
 import eu.nosini.unifiedshim.distributor.EndpointStore
 import eu.nosini.unifiedshim.owner.NudgeListener
+import eu.nosini.unifiedshim.owner.OwnerConnector
 import eu.nosini.unifiedshim.owner.OwnerBridge
 import eu.nosini.unifiedshim.owner.OwnerListenerService
 import eu.nosini.unifiedshim.owner.OwnerStore
@@ -172,16 +173,16 @@ class MainActivity : Activity() {
      *  token and deprovision the app. The old endpoints simply stop receiving traffic
      *  once the apps get their new endpoints. */
     private fun selectDistributor(dist: String) {
-        val old = UnifiedPush.getSavedDistributor(this)
+        val old = OwnerConnector.selected(this)
         if (old == dist) {
             syncOwner()
             return
         }
         val store = OwnerStore.get(this)
         val tokens = store.knownTokens()
-        UnifiedPush.saveDistributor(this, dist)
+        OwnerConnector.select(this, dist)
         store.clearEndpoints()
-        tokens.forEach { token -> runCatching { UnifiedPush.registerApp(this, token) } }
+        tokens.forEach { token -> runCatching { OwnerConnector.register(this, token) } }
         syncOwner()
     }
 
@@ -235,7 +236,7 @@ class MainActivity : Activity() {
                         "Auto-provision listener: ON 127.0.0.1:${cfg.ownerListenerPort} (running=${OwnerListenerService.running})"
                     else "Auto-provision listener: OFF (manual provisioning)"
                 )
-                appendLine("ntfy distributor: ${UnifiedPush.getSavedDistributor(this@MainActivity) ?: "(none selected)"}")
+                appendLine("ntfy distributor: ${OwnerConnector.selected(this@MainActivity) ?: "(none selected)"}")
                 val store = OwnerStore.get(this@MainActivity)
                 val eps = store.knownEndpoints()
                 appendLine("Provisioned endpoints (${eps.size}):")

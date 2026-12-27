@@ -3,6 +3,7 @@ package eu.nosini.unifiedshim.owner
 import android.content.Context
 import android.content.Intent
 import eu.nosini.unifiedshim.common.Logx
+import eu.nosini.unifiedshim.distributor.UnifiedPush
 import org.unifiedpush.android.connector.MessagingReceiver
 
 /**
@@ -22,7 +23,13 @@ class OwnerPushReceiver : MessagingReceiver() {
             try {
                 val worker = Thread {
                     try {
-                        super.onReceive(context, intent)
+                        if (intent.action == UnifiedPush.ACTION_UNREGISTERED) {
+                            OwnerConnector.receiveUnregistered(context, intent)?.let {
+                                OwnerBridge.onUnregistered(context, it)
+                            }
+                        } else {
+                            super.onReceive(context, intent)
+                        }
                     } catch (e: Exception) {
                         Logx.e("owner", "receiver error", e)
                     }
@@ -50,10 +57,6 @@ class OwnerPushReceiver : MessagingReceiver() {
     override fun onNewEndpoint(context: Context, endpoint: String, instance: String) {
         Logx.i("owner", "ntfy endpoint for instance=$instance")
         OwnerBridge.onEndpoint(context, token = instance, endpoint = endpoint)
-    }
-
-    override fun onUnregistered(context: Context, instance: String) {
-        OwnerBridge.onUnregistered(context, token = instance)
     }
 
     override fun onRegistrationFailed(context: Context, instance: String) {

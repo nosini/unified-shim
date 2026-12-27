@@ -9,7 +9,6 @@ import eu.nosini.unifiedshim.transport.ClientHello
 import eu.nosini.unifiedshim.transport.loopback.LoopbackClient
 import eu.nosini.unifiedshim.transport.protocol.Frame
 import eu.nosini.unifiedshim.transport.protocol.Protocol
-import org.unifiedpush.android.connector.UnifiedPush
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -254,7 +253,6 @@ object OwnerBridge {
      */
     private fun applyReconcile(context: Context, session: Session, port: Int, regs: Protocol.Registrations) {
         val store = OwnerStore.get(context)
-        val distributorReady = UnifiedPush.getSavedDistributor(context) != null
 
         for (token in regs.active) {
             // Bind the token to the port that owns it (covers both already-known and
@@ -263,10 +261,7 @@ object OwnerBridge {
             val endpoint = store.endpointFor(token)
             if (endpoint != null) {
                 session.sendEndpoint(token, endpoint)
-            } else if (distributorReady) {
-                Logx.i("owner", "registering instance with ntfy app for token=$token (:$port)")
-                UnifiedPush.registerApp(context, token)
-            } else {
+            } else if (!OwnerConnector.register(context, token)) {
                 Logx.w("owner", "no ntfy distributor selected; cannot provision token=$token")
             }
         }
@@ -277,7 +272,7 @@ object OwnerBridge {
     }
 
     private fun unregisterToken(context: Context, token: String) {
-        runCatching { UnifiedPush.unregisterApp(context, token) }
+        runCatching { OwnerConnector.unregister(context, token) }
         OwnerStore.get(context).forget(token)
     }
 
