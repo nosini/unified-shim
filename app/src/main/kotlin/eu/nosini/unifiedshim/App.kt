@@ -10,10 +10,13 @@ import eu.nosini.unifiedshim.distributor.LinkActivity
 import eu.nosini.unifiedshim.distributor.RegisterReceiver
 import eu.nosini.unifiedshim.owner.OwnerListenerService
 import eu.nosini.unifiedshim.owner.OwnerPushReceiver
+import eu.nosini.unifiedshim.owner.OwnerStore
 import eu.nosini.unifiedshim.role.Role
 import eu.nosini.unifiedshim.role.RoleDetector
 
 class App : Application() {
+    internal val ownerStore by lazy { OwnerStore(this) }
+
     override fun onCreate() {
         super.onCreate()
         Notifications.ensureChannel(this)

@@ -216,13 +216,13 @@ class OwnerConnectorTest {
             owner.enqueue(OwnerStore.PendingPush(42, "private", byteArrayOf(1)))
             sweep("work")
             assertEquals(port, owner.portFor("private"))
-            assertEquals(42L, owner.peekPending().single().msgId)
+            assertEquals(42L, owner.pendingIds().single())
             sweep(null)
             assertEquals(port, owner.portFor("private"))
             cfg.ownerBridgePorts = listOf(Config.BRIDGE_PORT, port)
             sweep("private-space")
             assertNull(owner.portFor("private"))
-            assertTrue(owner.peekPending().isEmpty())
+            assertTrue(owner.pendingIds().isEmpty())
         } finally {
             server.stop()
         }

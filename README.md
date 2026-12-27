@@ -414,13 +414,14 @@ Logs: `adb logcat -s ushim`.
   private side can't wake a sleeping owner. Subsequent pushes flow automatically.
   The optional [auto-provision](#auto-provision-optional) listener removes even this
   one manual step, at the cost of a persistent owner-profile FGS.
-- **Delivery is at-least-once with de-dupe.** Every push is written to the owner's
-  durable outbox (`OwnerStore`) *before* any send and removed only on its
-  `PUSH_ACK`, so an unreachable private side (locked / rebooting / Android-17 grant
-  missing) queues the push instead of dropping it; it flushes on the next
-  connection. The private side de-dupes by `msgId`, so a retried push isn't
-  delivered to the app twice. The premise is the distributor profile stays
-  unlocked, so queuing is the rare case.
+- **Queued delivery.** The main profile saves each push in SQLite before
+  forwarding it and removes it on acknowledgement. A failed connection leaves
+  the push queued for the next session. Each identified profile can queue 256
+  pushes. Registrations without a known profile share a separate 256 slots.
+  Overflow discards the oldest push in that queue. The main screen shows the
+  queue size and cumulative drop count. Unregistering clears that token’s queue.
+  The distributor remembers the last 1,024 delivered IDs in memory. A retry
+  after a restart or after an ID expires can reach the app twice.
 - **A REGISTER is persisted even if the distributor FGS can't start** from the
   background — `RegisterReceiver` writes the pending registration to the store
   directly, so it isn't lost to the background-FGS-start restriction; the owner's

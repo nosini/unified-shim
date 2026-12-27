@@ -23,7 +23,6 @@ private const val ACK_TIMEOUT_MS = 5_000L
 private const val CONNECT_TIMEOUT_MS = 3_000
 private const val SWEEP_CONNECT_TIMEOUT_MS = 750
 private const val SWEEP_PRUNE_AFTER = 5
-private const val MAX_PUSH_ATTEMPTS = 5
 
 /**
  * Owner-side coordinator. The owner shim is an event-driven UnifiedPush
@@ -61,12 +60,7 @@ object OwnerBridge {
 
     /** Inbound push from the ntfy app. Durably enqueued first, then flushed. */
     fun deliver(context: Context, token: String, payload: ByteArray) {
-        if (payload.size > Protocol.MAX_PAYLOAD_BYTES) {
-            Logx.w("owner", "dropping oversized push (${payload.size}B)")
-            return
-        }
-        val msgId = nextMsgId()
-        OwnerStore.get(context).enqueue(OwnerStore.PendingPush(msgId, token, payload))
+        if (!OwnerStore.get(context).enqueue(OwnerStore.PendingPush(nextMsgId(), token, payload))) return
         routeToken(context, token)
     }
 
@@ -296,46 +290,21 @@ object OwnerBridge {
     }
 
     /**
-     * Send queued pushes on the live link. A push is dropped when it can never fit
-     * in a frame or after [MAX_PUSH_ATTEMPTS] failed sends, so one bad push cannot
-     * block the rest. Removals/attempt counts are persisted once per flush.
-     *
-     * Correctness is gated by snapshot membership, NOT the token→port map: only tokens
-     * in [activeTokens] (this session's `REGISTRATIONS.active`) are flushed. With
-     * auto-assigned ports a remembered port can be re-occupied by a *different*
-     * distributor profile, and the map might still point a token here. A distributor
-     * acks-and-drops unknown tokens, so a mis-flush would falsely ack and permanently
-     * lose the push.
+     * Flush only tokens in this snapshot. Commit each acknowledgement before
+     * moving on. A broken connection leaves the unacknowledged push queued.
      */
     private fun flushOutbox(context: Context, session: Session, activeTokens: Set<String>) {
         val store = OwnerStore.get(context)
-        val removed = mutableSetOf<Long>()
-        val attempts = mutableMapOf<Long, Int>()
-        try {
-            for (p in store.peekPending()) {
-                if (!session.link.isOpen) break
-                if (p.token !in activeTokens) continue
-                if (p.payload.size > Protocol.MAX_PAYLOAD_BYTES ||
-                    Protocol.pushBodySize(p.token, p.payload) > Frame.MAX_FRAME - 1
-                ) {
-                    Logx.w("owner", "dropping oversized push msgId=${p.msgId} (${p.payload.size}B payload)")
-                    removed.add(p.msgId)
-                    continue
-                }
-                if (session.sendPushAndAwait(p.msgId, p.token, p.payload)) {
-                    removed.add(p.msgId)
-                } else {
-                    val count = p.attempts + 1
-                    attempts[p.msgId] = count
-                    if (count >= MAX_PUSH_ATTEMPTS) {
-                        Logx.w("owner", "dropping push msgId=${p.msgId} after $count failed attempts")
-                        removed.add(p.msgId)
-                    }
-                    if (!session.link.isOpen) break
-                }
+        for (id in store.pendingIds(activeTokens)) {
+            if (!session.link.isOpen) break
+            val push = store.pendingPush(id) ?: continue
+            if (Protocol.pushBodySize(push.token, push.payload) > Frame.MAX_FRAME - 1) {
+                Logx.w("owner", "dropping oversized push msgId=$id")
+                store.removePending(id)
+                continue
             }
-        } finally {
-            store.finishFlush(removed, attempts)
+            if (!session.sendPushAndAwait(id, push.token, push.payload)) break
+            store.removePending(id)
         }
     }
 

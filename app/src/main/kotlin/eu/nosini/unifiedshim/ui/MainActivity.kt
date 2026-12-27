@@ -42,6 +42,7 @@ class MainActivity : Activity() {
 
     private lateinit var status: TextView
     private lateinit var controls: LinearLayout
+    private var queueStatus = "Checking push queue…"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -224,6 +225,7 @@ class MainActivity : Activity() {
                 )
                 appendLine("ntfy distributor: ${OwnerConnector.selected(this@MainActivity) ?: "(none selected)"}")
                 val store = OwnerStore.get(this@MainActivity)
+                appendLine(queueStatus)
                 val eps = store.knownEndpoints()
                 appendLine("Provisioned endpoints (${eps.size}):")
                 eps.forEach { (token, ep) ->
@@ -239,9 +241,12 @@ class MainActivity : Activity() {
         val activity = WeakReference(this)
         Thread {
             OwnerBridge.reconcile(appContext) {
+                val store = OwnerStore.get(appContext)
+                val counts = "Queued pushes: ${store.pendingIds().size}   Dropped: ${store.droppedCount()}"
                 val a = activity.get() ?: return@reconcile
                 a.runOnUiThread {
-                    if (!a.isFinishing && !a.isDestroyed) a.refreshAfterReconcile()
+                    a.queueStatus = counts
+                    a.refreshAfterReconcile()
                 }
             }
         }.apply { isDaemon = true }.start()
