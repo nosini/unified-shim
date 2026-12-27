@@ -372,6 +372,8 @@ Setup, **in each profile** — no port configuration anywhere:
 - Owner: install the **ntfy app**, point it at your ntfy server, then open
   UnifiedShim and tap **Use: io.heckel.ntfy** to select it as distributor. Ports are
   auto-discovered (see [Port auto-discovery](#port-auto-discovery)).
+  After reinstalling ntfy or clearing its data, tap **Use: io.heckel.ntfy** again.
+  This requests fresh endpoints for active registrations as each profile reconnects.
 - Distributor profile (private space or work profile): open UnifiedShim to
   start the listener. It selects a port automatically. Pick **UnifiedShim** as
   the UnifiedPush distributor in each push app.

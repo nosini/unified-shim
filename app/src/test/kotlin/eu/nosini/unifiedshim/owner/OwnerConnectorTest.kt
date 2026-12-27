@@ -34,6 +34,10 @@ class OwnerConnectorTest {
     private val ntfy = "io.heckel.ntfy"
 
     @Before fun installDistributor() {
+        installDistributor(ntfy)
+    }
+
+    private fun installDistributor(ntfy: String) {
         val pm = shadowOf(app.packageManager)
         val receiver = ComponentName(ntfy, "$ntfy.Receiver")
         pm.addReceiverIfNotPresent(receiver).exported = true
@@ -222,5 +226,34 @@ class OwnerConnectorTest {
         } finally {
             server.stop()
         }
+    }
+
+    @Test fun changingDistributorInvalidatesLateUnregister() {
+        val other = "test.other.ntfy"
+        installDistributor(other)
+        OwnerConnector.select(app, ntfy)
+        OwnerConnector.register(app, "app")
+        val old = lastRegistration().getStringExtra("token")
+        OwnerConnector.select(app, other)
+        OwnerConnector.register(app, "app")
+        assertEquals(other, lastRegistration().`package`)
+        assertNotEquals(old, lastRegistration().getStringExtra("token"))
+        val reply = Intent(Actions.ACTION_UNREGISTERED).putExtra("token", old)
+        assertNull(OwnerConnector.receiveUnregistered(app, reply))
+        assertEquals(other, UnifiedPush.getSavedDistributor(app))
+    }
+
+    @Test fun reselectingSameDistributorForcesRecoveryOnNextReconcile() {
+        OwnerConnector.select(app, ntfy)
+        val store = OwnerStore.get(app)
+        store.bindPort("app", 12345)
+        OwnerConnector.register(app, "app")
+        val original = lastRegistration().getStringExtra("token")
+        store.putEndpoint("app", "https://example.org/stale")
+        OwnerConnector.select(app, ntfy)
+        assertNull(store.endpointFor("app"))
+        assertEquals(12345, store.portFor("app"))
+        assertTrue(OwnerConnector.register(app, "app"))
+        assertEquals(original, lastRegistration().getStringExtra("token"))
     }
 }

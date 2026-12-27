@@ -167,22 +167,8 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Switch ntfy distributors: drop stale endpoints and re-register every token we
-     *  know with the new distributor. We deliberately don't unregisterApp() with the
-     *  old one: its UNREGISTERED reply lands in onUnregistered, which would forget the
-     *  token and deprovision the app. The old endpoints simply stop receiving traffic
-     *  once the apps get their new endpoints. */
     private fun selectDistributor(dist: String) {
-        val old = OwnerConnector.selected(this)
-        if (old == dist) {
-            syncOwner()
-            return
-        }
-        val store = OwnerStore.get(this)
-        val tokens = store.knownTokens()
         OwnerConnector.select(this, dist)
-        store.clearEndpoints()
-        tokens.forEach { token -> runCatching { OwnerConnector.register(this, token) } }
         syncOwner()
     }
 

@@ -11,7 +11,15 @@ import org.unifiedpush.android.connector.UnifiedPush
 internal object OwnerConnector {
     @Synchronized
     fun select(context: Context, distributor: String) {
-        Config(context).selectedDistributor = distributor
+        // The connector indexes replies solely by its internal token. Retire
+        // every old mapping before another distributor can reuse those tokens.
+        val config = Config(context)
+        val old = config.selectedDistributor ?: UnifiedPush.getSavedDistributor(context)
+        if (old != distributor) UnifiedPush.forceRemoveDistributor(context)
+        // Selecting the same package repairs a cleared or reinstalled ntfy.
+        // Keep its tokens for idempotent REGISTER on the next active snapshot.
+        OwnerStore.get(context).clearEndpoints()
+        config.selectedDistributor = distributor
         UnifiedPush.saveDistributor(context, distributor)
     }
 
