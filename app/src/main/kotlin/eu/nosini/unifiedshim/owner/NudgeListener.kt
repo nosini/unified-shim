@@ -11,6 +11,8 @@ import eu.nosini.unifiedshim.transport.protocol.Frame
 import eu.nosini.unifiedshim.transport.protocol.Protocol
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 
 /**
  * Owner-side nudge listener. A distributor connects to [Config.ownerListenerPort],
@@ -24,6 +26,10 @@ import java.util.concurrent.ConcurrentHashMap
  * with no double-bind and no early stop, in any order.
  */
 object NudgeListener {
+
+    private val nudges = NudgeQueue(Executors.newFixedThreadPool(2) { task ->
+        Thread(task, "owner-nudge-reconcile").apply { isDaemon = true }
+    })
 
     private val lock = Any()
     private val holders = mutableSetOf<String>()
@@ -100,18 +106,39 @@ object NudgeListener {
     }
 
     private fun handleNudge(context: Context, frame: Frame, link: BridgeLink) {
-        val cfg = Config(context)
         val port = Protocol.parseJson(frame).optInt("port", -1)
-        // Never learn our own listener (and never dial it), and ignore nonsense ports.
-        if (port !in Config.PORT_RANGE || port == cfg.ownerListenerPort) {
-            Logx.w("ownerL", "nudge with invalid port=$port")
-            link.close()
-            return
-        }
         link.close()
-        // Reconcile off the socket reader thread so it isn't blocked on the round-trip.
-        // The port is only persisted after that distributor handshake succeeds.
-        Thread({ OwnerBridge.reconcilePort(context, port) }, "owner-nudge-reconcile")
-            .apply { isDaemon = true }.start()
+        if (!nudges.submit(port) { OwnerBridge.reconcilePort(context, port) }) {
+            Logx.w("ownerL", "nudge outside distributor port range")
+        }
+    }
+}
+
+/** At most one job per candidate port. A change during reconciliation needs
+ *  one fresh snapshot, even when many changes arrive together. */
+internal class NudgeQueue(private val executor: Executor) {
+    private val active = mutableSetOf<Int>()
+    private val again = mutableSetOf<Int>()
+
+    @Synchronized
+    fun submit(port: Int, reconcile: () -> Unit): Boolean {
+        if (port !in Config.PORT_SCAN_RANGE) return false
+        if (active.add(port)) schedule(port, reconcile) else again.add(port)
+        return true
+    }
+
+    private fun schedule(port: Int, reconcile: () -> Unit) {
+        executor.execute {
+            synchronized(this) { again.remove(port) }
+            try {
+                reconcile()
+            } catch (e: Exception) {
+                Logx.e("ownerL", "nudge reconcile failed", e)
+            } finally {
+                synchronized(this) {
+                    if (port in again) schedule(port, reconcile) else active.remove(port)
+                }
+            }
+        }
     }
 }
