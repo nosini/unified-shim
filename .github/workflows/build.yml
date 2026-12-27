@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     outputs:
@@ -83,7 +83,7 @@ jobs:
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '17.0.21'
           cache: gradle
 
       - name: Decode signing key
@@ -121,8 +121,7 @@ jobs:
             echo "::error::repository variable SIGNING_CERT_SHA256 is not set"
             exit 1
           fi
-          apksigner="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d \
-            | sort -V | tail -1)/apksigner"
+          apksigner="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           actual="$("$apksigner" verify --print-certs app/build/outputs/apk/release/app-release.apk \
             | sed -n -E 's/^.*[Ss]igner.* certificate SHA-256 digest: *([0-9a-fA-F:]+)$/\1/p' \
             | tr -d ':' | tr '[:upper:]' '[:lower:]' | sort -u)"
@@ -172,7 +171,7 @@ jobs:
   release:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
