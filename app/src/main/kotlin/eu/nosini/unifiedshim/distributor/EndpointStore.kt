@@ -2,6 +2,7 @@ package eu.nosini.unifiedshim.distributor
 
 import android.content.Context
 import eu.nosini.unifiedshim.common.Logx
+import eu.nosini.unifiedshim.transport.protocol.Protocol
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -34,6 +35,7 @@ class EndpointStore private constructor(context: Context) {
     }
 
     @Synchronized fun byToken(token: String): Reg? = byToken[token]
+    @Synchronized fun snapshot() = Protocol.registrations(byToken.keys, deprovision)
     @Synchronized fun all(): List<Reg> = byToken.values.toList()
     @Synchronized fun activeTokens(): List<String> = byToken.keys.toList()
     @Synchronized fun deprovisionTokens(): List<String> = deprovision.toList()

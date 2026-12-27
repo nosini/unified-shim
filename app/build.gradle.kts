@@ -70,6 +70,8 @@ android {
         }
     }
 
+    testOptions.unitTests.isIncludeAndroidResources = true
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -80,6 +82,9 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1")
+
     implementation("androidx.core:core-ktx:1.15.0")
     // Owner side is a UnifiedPush *connector* registered with the ntfy app —
     // we never open our own ntfy connection.

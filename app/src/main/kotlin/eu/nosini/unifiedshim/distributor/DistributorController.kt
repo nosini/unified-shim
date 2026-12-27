@@ -23,11 +23,11 @@ class DistributorController(
     // owner-initiated frames — to avoid a nudge→reconcile→connect feedback loop.
     private val nudgeOwner: () -> Unit = {},
 ) {
-    @Volatile private var link: BridgeLink? = null
+    private var link: BridgeLink? = null
 
     /** A registration changed while an owner link was open. The owner only applies
      *  the first snapshot of a session, so re-nudge once that link closes. */
-    @Volatile private var nudgeAfterLink = false
+    private var nudgeAfterLink = false
 
     /**
      * Bounded LRU of msgIds we have already dispatched to the app. The owner's
@@ -49,26 +49,37 @@ class DistributorController(
 
     /** Called after HELLO/HELLO_ACK completes for the owner link. */
     fun onOwnerLinkReady(l: BridgeLink) {
-        link?.takeIf { it !== l }?.close()
-        link = l
-        nudgeAfterLink = false
+        val previous = synchronized(this) {
+            if (!l.isOpen || link === l) return
+            val old = link
+            link = l
+            nudgeAfterLink = false
+            old
+        }
+        previous?.close()
         Logx.i("dist", "owner link ready; sending registration snapshot")
-        sendSnapshot(l)
+        l.send(store.snapshot())
     }
 
     fun onOwnerLinkClosed(l: BridgeLink) {
-        if (link === l) {
+        val nudge = synchronized(this) {
+            if (link !== l) return
             link = null
-            Logx.w("dist", "owner link closed")
-            if (nudgeAfterLink) {
-                nudgeAfterLink = false
-                nudgeOwner()
-            }
+            nudgeAfterLink.also { nudgeAfterLink = false }
         }
+        if (nudge) nudgeOwner()
     }
 
-    private fun sendSnapshot(l: BridgeLink) {
-        l.send(Protocol.registrations(store.activeTokens(), store.deprovisionTokens()))
+    // RegisterReceiver runs on the main thread. A session consumes only its
+    // initial snapshot. Defer changes until close without touching the socket.
+    private fun requestReconcile() {
+        synchronized(this) {
+            if (link != null) {
+                nudgeAfterLink = true
+                return
+            }
+        }
+        nudgeOwner()
     }
 
     // ---- from RegisterReceiver ----
@@ -81,28 +92,13 @@ class DistributorController(
             return
         }
         store.putPending(token, app)
-        // If the owner is already connected, its live snapshot reaches this reg — no
-        // nudge needed. Otherwise nudge the optional owner listener so it reconciles
-        // now; if that's disabled/unreachable it falls back to the next owner run.
-        val l = link
-        if (l != null) {
-            nudgeAfterLink = true
-            sendSnapshot(l)
-        } else {
-            nudgeOwner()
-        }
+        requestReconcile()
     }
 
     fun onUnregister(token: String) {
         val reg = store.markDeprovision(token) ?: return
         messenger.unregistered(reg.app, token)
-        val l = link
-        if (l != null) {
-            nudgeAfterLink = true
-            sendSnapshot(l)
-        } else {
-            nudgeOwner()
-        }
+        requestReconcile()
     }
 
     // ---- frames from the owner link ----
