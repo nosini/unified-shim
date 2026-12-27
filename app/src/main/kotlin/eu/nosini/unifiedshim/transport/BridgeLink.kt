@@ -50,7 +50,7 @@ class ClientHello(private val role: String, private val timeoutMs: Long) {
 }
 
 /**
- * An authenticated, bidirectional, framed connection. Stream-based so it works
+ * A bidirectional, framed connection. Stream-based so it works
  * over any transport — currently TCP loopback (see [loopback]). This is the only
  * object the controllers touch: the concrete transport is the rip-out seam.
  *
@@ -78,7 +78,7 @@ class BridgeLink(
         try {
             while (!closed.get()) {
                 val frame = Frame.read(input)
-                onFrame(frame, this)
+                if (!closed.get()) onFrame(frame, this)
             }
         } catch (e: Exception) {
             if (!closed.get()) Logx.d("link", "reader ended: ${e.message}")

@@ -12,7 +12,6 @@ import java.io.DataOutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Private-side listener on TCP loopback.
@@ -20,8 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * We use 127.0.0.1 rather than an abstract unix socket: SELinux MLS blocks
  * `connectto` on a cross-profile unix socket (the category pair encodes the
  * user), but the kernel network stack doesn't enforce that per-peer check, so
- * loopback TCP crosses the shared netns. Peer identity is established by the
- * [Auth] handshake instead of SO_PEERCRED.
+ * loopback TCP crosses the shared netns.
  */
 class LoopbackServer(
     private val context: Context,
@@ -35,39 +33,57 @@ class LoopbackServer(
     private val onLinkClosed: (BridgeLink) -> Unit,
     private val onBound: (Int) -> Unit = {},
 ) {
-    private val running = AtomicBoolean(false)
-    @Volatile private var serverSocket: ServerSocket? = null
+    private val lock = Any()
+    private var acceptThread: Thread? = null
+    private var serverSocket: ServerSocket? = null
+    // A null link reserves a slot during the handshake. Keep the same slot
+    // until close so authenticated but idle peers are bounded too.
+    private val peers = mutableMapOf<Socket, BridgeLink?>()
 
-    fun start() {
-        if (!running.compareAndSet(false, true)) return
-        Thread({ bindAndAccept() }, "bridge-accept").apply { isDaemon = true; start() }
+    fun start() = synchronized(lock) {
+        if (acceptThread != null) return
+        val thread = Thread({ bindAndAccept() }, "bridge-accept").apply { isDaemon = true }
+        acceptThread = thread
+        thread.start()
     }
 
     private fun bindAndAccept() {
         var backoff = MIN_REBIND_DELAY
-        while (running.get()) {
-            val ss = bindFirstFree()
+        while (true) {
+            val ports = candidates()
+            val ss = synchronized(lock) {
+                // A restart never revives a previous accept loop.
+                if (acceptThread !== Thread.currentThread()) return
+                bindFirstFree(ports)?.also {
+                    serverSocket = it
+                    onBound(it.localPort)
+                }
+            }
             if (ss == null) {
-                // Whole candidate list was taken (or errored) — back off, then retry.
-                Logx.w("server", "no candidate port free; retry in ${backoff}ms")
-                sleep(backoff)
+                Logx.w("server", "no candidate port free, retry in ${backoff}ms")
+                try {
+                    Thread.sleep(backoff)
+                } catch (_: InterruptedException) {
+                    return
+                }
                 backoff = (backoff * 2).coerceAtMost(MAX_REBIND_DELAY)
                 continue
             }
             backoff = MIN_REBIND_DELAY
-            serverSocket = ss
-            val boundPort = ss.localPort
-            Logx.i("server", "listening on 127.0.0.1:$boundPort")
-            onBound(boundPort)
-            acceptLoop(ss)
-            runCatching { ss.close() }
+            try {
+                acceptLoop(ss)
+            } finally {
+                synchronized(lock) {
+                    runCatching { ss.close() }
+                    if (serverSocket === ss) serverSocket = null
+                }
+            }
         }
-        Logx.i("server", "accept loop ended")
     }
 
     /** Bind the first free candidate (bind inside the loop — no pre-probe, no TOCTOU). */
-    private fun bindFirstFree(): ServerSocket? {
-        for (port in candidates()) {
+    private fun bindFirstFree(ports: List<Int>): ServerSocket? {
+        for (port in ports) {
             try {
                 return ServerSocket(port, BACKLOG, InetAddress.getByName("127.0.0.1"))
             } catch (e: Exception) {
@@ -78,19 +94,26 @@ class LoopbackServer(
     }
 
     private fun acceptLoop(ss: ServerSocket) {
-        while (running.get()) {
+        while (!ss.isClosed) {
             val sock = try {
                 ss.accept()
             } catch (e: Exception) {
-                if (running.get()) Logx.w("server", "accept failed: ${e.message}")
+                if (!ss.isClosed) Logx.w("server", "accept failed: ${e.message}")
                 return
             }
-            // Authenticate on a worker so a slow/hostile peer can't stall accept().
-            Thread({ setUpConnection(sock) }, "bridge-auth").apply { isDaemon = true; start() }
+            synchronized(lock) {
+                if (serverSocket !== ss || peers.size >= MAX_CONNECTIONS) {
+                    runCatching { sock.close() }
+                } else {
+                    peers[sock] = null
+                    Thread({ setUpConnection(sock) }, "bridge-auth").apply { isDaemon = true; start() }
+                }
+            }
         }
     }
 
     private fun setUpConnection(sock: Socket) {
+        var handedOff = false
         try {
             sock.tcpNoDelay = true
             val input = DataInputStream(BufferedInputStream(sock.getInputStream()))
@@ -98,7 +121,6 @@ class LoopbackServer(
             sock.soTimeout = AUTH_TIMEOUT
             if (!Auth.serverHandshake(context, input, output)) {
                 Logx.w("server", "peer failed auth from ${sock.inetAddress?.hostAddress}")
-                sock.close()
                 return
             }
             // Finite idle timeout + keepalive bound a dead-peer leak (owner process
@@ -106,25 +128,43 @@ class LoopbackServer(
             // within seconds, so it is never legitimately idle this long.
             sock.keepAlive = true
             sock.soTimeout = IDLE_TIMEOUT_MS
-            val link = BridgeLink(input, output, sock, "127.0.0.1:${sock.port}", onFrame, onLinkClosed)
-            Logx.i("server", "authenticated peer")
-            onLink(link)
-            link.start()
+            val link = BridgeLink(input, output, sock, "127.0.0.1:${sock.port}", onFrame) {
+                synchronized(lock) { peers.remove(sock) }
+                onLinkClosed(it)
+            }
+            synchronized(lock) {
+                if (sock !in peers) return
+                peers[sock] = link
+                onLink(link)
+                link.start()
+                handedOff = true
+            }
         } catch (e: Exception) {
-            Logx.w("server", "connection setup failed: ${e.message}")
-            runCatching { sock.close() }
+            if (!sock.isClosed) Logx.w("server", "connection setup failed: ${e.message}")
+        } finally {
+            if (!handedOff) {
+                val link = synchronized(lock) { peers.remove(sock) }
+                if (link != null) link.close() else runCatching { sock.close() }
+            }
         }
     }
 
     fun stop() {
-        if (!running.compareAndSet(true, false)) return
-        runCatching { serverSocket?.close() }
-        serverSocket = null
+        val active = synchronized(lock) {
+            acceptThread?.interrupt()
+            acceptThread = null
+            runCatching { serverSocket?.close() }
+            serverSocket = null
+            peers.toMap().also { peers.clear() }
+        }
+        // Closing a link invokes application callbacks. Keep those outside the lock.
+        for ((socket, link) in active) {
+            if (link != null) link.close() else runCatching { socket.close() }
+        }
     }
 
-    private fun sleep(ms: Long) = try { Thread.sleep(ms) } catch (_: InterruptedException) {}
-
     companion object {
+        private const val MAX_CONNECTIONS = 8
         private const val BACKLOG = 8
         private const val AUTH_TIMEOUT = 5_000
         private const val MIN_REBIND_DELAY = 3_000L
