@@ -47,7 +47,14 @@ object OwnerBridge {
     private val portLocks = ConcurrentHashMap<Int, Any>()
     private val sweepLock = Any()
     private var sweeping = false
-    private var rerunSweep = false
+    private var pendingSweeps = mutableListOf<SweepRequest>()
+
+    private class SweepRequest(
+        val expectedToken: String?,
+        val block: (Session) -> Unit,
+        val onDone: () -> Unit,
+    )
+
     private val sweepFailures = ConcurrentHashMap<Int, Int>()
 
     private fun portLock(port: Int): Any = portLocks.getOrPut(port) { Any() }
@@ -75,7 +82,7 @@ object OwnerBridge {
         // its acknowledgement from applyReconcile instead.
         val released: (Session) -> Unit = { it.sendDeprovisioned(token) }
         if (port != null) {
-            val regs = runSession(context, port, expectedToken = token, block = released)
+            val regs = runSession(context, port, expectedToken = token) { session, _ -> released(session) }
             if (regs != null && (token in regs.active || token in regs.deprovision)) return
         }
         reconcileAllPorts(context, expectedToken = token, block = released)
@@ -108,7 +115,7 @@ object OwnerBridge {
                 context, port,
                 expectedToken = token,
                 fullReconcile = false,
-            ) { block(it) }
+            ) { session, _ -> block(session) }
             if (regs?.active?.contains(token) == true) return
         }
         reconcileAllPorts(context, expectedToken = token, block = block)
@@ -126,73 +133,78 @@ object OwnerBridge {
         block: (Session) -> Unit = {},
         onDone: () -> Unit = {},
     ) {
-        val alreadyRunning = synchronized(sweepLock) {
-            if (sweeping) {
-                // The running sweep goes around once more, so pushes/endpoints queued
-                // after it passed a port are still flushed.
-                rerunSweep = true
-                true
-            } else {
-                sweeping = true
-                false
+        synchronized(sweepLock) {
+            pendingSweeps.add(SweepRequest(expectedToken, block, onDone))
+            if (sweeping) return
+            sweeping = true
+        }
+        while (true) {
+            val batch = synchronized(sweepLock) {
+                // Relinquish the worker in the same critical section as the
+                // empty check. The next arrival must either join or take over.
+                if (pendingSweeps.isEmpty()) {
+                    sweeping = false
+                    return
+                }
+                pendingSweeps.also { pendingSweeps = mutableListOf() }
             }
-        }
-        if (alreadyRunning) {
-            Logx.d("owner", "sweep already running; coalescing request")
-            onDone()
-            return
-        }
-        try {
-            do {
-                synchronized(sweepLock) { rerunSweep = false }
-                sweepOnce(context, expectedToken, block)
-            } while (synchronized(sweepLock) { rerunSweep })
-        } finally {
-            synchronized(sweepLock) { sweeping = false }
-            onDone()
+            try {
+                sweepOnce(context, batch)
+            } catch (e: Exception) {
+                Logx.e("owner", "sweep failed", e)
+            }
+            for (request in batch) {
+                try {
+                    request.onDone()
+                } catch (e: Exception) {
+                    Logx.e("owner", "sweep completion failed", e)
+                }
+            }
         }
     }
 
-    private fun sweepOnce(context: Context, expectedToken: String?, block: (Session) -> Unit) {
-        run {
-            val cfg = Config(context)
-            val ownerListenerPort = cfg.ownerListenerPort
-            val known = cfg.ownerBridgePorts.filter { it != ownerListenerPort }
-            val ports = (known + Config.PORT_SCAN_RANGE).distinct() - ownerListenerPort
-            val seen = mutableSetOf<String>()
-            val answered = mutableSetOf<Int>()
-            for (port in ports) {
-                val regs = runSession(
-                    context, port,
-                    expectedToken = expectedToken,
-                    fullReconcile = true,
-                    connectTimeoutMs = SWEEP_CONNECT_TIMEOUT_MS,
-                    onSnapshot = { snapshot -> seen += snapshot.active },
-                ) { block(it) }
-                if (regs != null) {
-                    answered.add(port)
-                    sweepFailures.remove(port)
-                } else if (port !in Config.PORT_SCAN_RANGE) {
-                    val failures = (sweepFailures[port] ?: 0) + 1
-                    sweepFailures[port] = failures
-                    if (failures >= SWEEP_PRUNE_AFTER) {
-                        Config.removeOwnerBridgePort(context, port)
-                        sweepFailures.remove(port)
-                        Logx.i("owner", "pruned unreachable distributor port :$port after $failures sweeps")
+    private fun sweepOnce(context: Context, batch: List<SweepRequest>) {
+        val cfg = Config(context)
+        val ownerListenerPort = cfg.ownerListenerPort
+        val known = cfg.ownerBridgePorts.filter { it != ownerListenerPort }
+        val ports = (known + Config.PORT_SCAN_RANGE).distinct() - ownerListenerPort
+        val seen = mutableSetOf<String>()
+        val answered = mutableSetOf<Int>()
+        for (port in ports) {
+            val regs = runSession(
+                context, port,
+                connectTimeoutMs = SWEEP_CONNECT_TIMEOUT_MS,
+            ) { session, snapshot ->
+                seen += snapshot.active
+                for (request in batch) {
+                    if (request.expectedToken == null || request.expectedToken in snapshot.active) {
+                        request.block(session)
                     }
                 }
             }
-            // Only prune a stale token when every known port answered AND the port it
-            // was bound to answered without it; a locked/stopped profile's tokens (bound
-            // to a port that did not answer) are never dropped.
-            if (expectedToken == null && known.isNotEmpty() && known.all { it in answered }) {
-                val store = OwnerStore.get(context)
-                for (token in store.knownTokens()) {
-                    val owner = store.portFor(token) ?: continue
-                    if (owner in answered && token !in seen) {
-                        Logx.i("owner", "pruning token=$token: absent from every distributor snapshot")
-                        unregisterToken(context, token)
-                    }
+            if (regs != null) {
+                answered.add(port)
+                sweepFailures.remove(port)
+            } else if (port !in Config.PORT_SCAN_RANGE) {
+                val failures = (sweepFailures[port] ?: 0) + 1
+                sweepFailures[port] = failures
+                if (failures >= SWEEP_PRUNE_AFTER) {
+                    Config.removeOwnerBridgePort(context, port)
+                    sweepFailures.remove(port)
+                    Logx.i("owner", "pruned unreachable distributor port :$port after $failures sweeps")
+                }
+            }
+        }
+        // Only prune a stale token when every known port answered AND the port it
+        // was bound to answered without it; a locked/stopped profile's tokens (bound
+        // to a port that did not answer) are never dropped.
+        if (batch.any { it.expectedToken == null } && known.isNotEmpty() && known.all { it in answered }) {
+            val store = OwnerStore.get(context)
+            for (token in store.knownTokens()) {
+                val owner = store.portFor(token) ?: continue
+                if (owner in answered && token !in seen) {
+                    Logx.i("owner", "pruning token=$token: absent from every distributor snapshot")
+                    unregisterToken(context, token)
                 }
             }
         }
@@ -201,7 +213,7 @@ object OwnerBridge {
     // ---- session machinery ----
 
     /** Open + handshake, apply one snapshot (when [fullReconcile]), flush, and run
-     *  [block] if [expectedToken] is absent from the snapshot or present in it.
+     *  [block] when no token was requested or the snapshot contains it.
      *  Returns the snapshot, or null when the port did not connect/handshake/answer. */
     private fun runSession(
         context: Context,
@@ -209,8 +221,7 @@ object OwnerBridge {
         expectedToken: String? = null,
         fullReconcile: Boolean = true,
         connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
-        onSnapshot: (Protocol.Registrations) -> Unit = {},
-        block: (Session) -> Unit = {},
+        block: (Session, Protocol.Registrations) -> Unit = { _, _ -> },
     ): Protocol.Registrations? = synchronized(portLock(port)) {
         val session = openSession(context, port, connectTimeoutMs)
             ?: return@synchronized null
@@ -224,12 +235,11 @@ object OwnerBridge {
                 Logx.w("owner", "no registration snapshot from :$port within ${REGS_TIMEOUT_MS}ms; skipping this session")
                 return@synchronized null
             }
-            onSnapshot(regs)
             if (fullReconcile) applyReconcile(context, session, port, regs)
             // Ground truth for what THIS distributor owns is its snapshot, not the
             // token→port map — so flush only tokens in regs.active.
             flushOutbox(context, session, regs.active.toSet())
-            if (expectedToken == null || expectedToken in regs.active) block(session)
+            if (expectedToken == null || expectedToken in regs.active) block(session, regs)
             regs
         } finally {
             session.close()

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.Signature
 import android.content.pm.SigningInfo
+import eu.nosini.unifiedshim.common.Config
 import eu.nosini.unifiedshim.distributor.AppMessenger
 import eu.nosini.unifiedshim.distributor.DistributorController
 import eu.nosini.unifiedshim.distributor.EndpointStore
@@ -22,6 +23,9 @@ import org.robolectric.Shadows.shadowOf
 import org.unifiedpush.android.connector.UnifiedPush
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 class OwnerConnectorTest {
@@ -73,11 +77,15 @@ class OwnerConnectorTest {
         assertEquals(ntfy, UnifiedPush.getSavedDistributor(app))
     }
 
-    @Test fun upstreamReleaseReprovisionsActiveTokenWithoutAutoProvision() {
+    private fun installTestSigner() {
         val info = shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName)
         info.signingInfo = SigningInfo().apply {
             shadowOf(this).setSignatures(arrayOf(Signature(byteArrayOf(1, 2, 3))))
         }
+    }
+
+    @Test fun upstreamReleaseReprovisionsActiveTokenWithoutAutoProvision() {
+        installTestSigner()
         val token = "wanted"
         val endpoint = "https://example.org/old"
         OwnerConnector.select(app, ntfy)
@@ -119,6 +127,50 @@ class OwnerConnectorTest {
             assertTrue(store.byToken(token)!!.pending)
             assertNotEquals(old, lastRegistration().getStringExtra("token"))
             assertEquals(port, owner.portFor(token))
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test fun overlappingSweepsKeepEachFailureAndCompleteAfterTheRequestedPass() {
+        installTestSigner()
+        val bound = CompletableFuture<Int>()
+        val passes = AtomicInteger()
+        val completedAt = ConcurrentLinkedQueue<Int>()
+        val failures = ConcurrentLinkedQueue<String>()
+        val closed = CountDownLatch(3)
+        val server = LoopbackServer(
+            app, candidates = { listOf(0) },
+            onFrame = { frame, link ->
+                when (frame.type) {
+                    Protocol.HELLO -> {
+                        acceptHello(frame, link, "OWNER")
+                        if (passes.incrementAndGet() == 1) {
+                            // Submit on the other thread before the first snapshot
+                            // binds either token to this port.
+                            OwnerBridge.registrationFailed(app, "beta")
+                            OwnerBridge.reconcile(app) {
+                                completedAt.add(passes.get())
+                                // A new request at completion must get its own pass.
+                                OwnerBridge.reconcile(app) { completedAt.add(passes.get()) }
+                            }
+                        }
+                        link.send(Protocol.registrations(listOf("alpha", "beta"), emptyList()))
+                    }
+                    Protocol.REGISTRATION_FAILED -> failures.add(Protocol.parseJson(frame).getString("token"))
+                }
+            },
+            onLink = {},
+            onLinkClosed = { closed.countDown() },
+            onBound = { bound.complete(it) },
+        )
+        server.start()
+        try {
+            Config(app).ownerBridgePorts = listOf(bound.get(5, TimeUnit.SECONDS))
+            OwnerBridge.registrationFailed(app, "alpha")
+            assertTrue(closed.await(5, TimeUnit.SECONDS))
+            assertEquals(listOf(2, 3), completedAt.toList())
+            assertEquals(listOf("alpha", "beta"), failures.sorted())
         } finally {
             server.stop()
         }
