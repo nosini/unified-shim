@@ -278,8 +278,9 @@ The key alias is `unifiedshim`. It also needs a repository variable,
 against the built APK. Only `main` and `v*` tag builds are signed; other branches
 and forks build unsigned.
 
-Each run uploads an artifact holding `unified-shim-$version.apk` when signed or
-`unified-shim-$version-unsigned.apk` otherwise; non-tag builds also add the short
+The build job uploads `unified-shim-$version-unsigned.apk`. A separate job with
+no checkout or Gradle cache signs the APK and uploads `unified-shim-$version.apk`
+when signing is enabled. Non-tag builds also add the short
 commit hash (artifact `unified-shim-0.5.0-abc1234`).
 
 To build locally (Gradle 8.14.2 / AGP 8.7.3 / Kotlin 2.1.0), point `sdk.dir` in
