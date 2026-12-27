@@ -14,15 +14,10 @@ import javax.crypto.spec.SecretKeySpec
  * Mutual challenge-response run before the framed protocol, replacing the
  * SO_PEERCRED check we had on unix sockets (TCP has no peer credentials).
  *
- * Both instances are the same signed APK, so they share a key derived from the
- * app's signing certificate. Each side proves possession of that key over fresh
- * nonces. NOTE: the signing cert is not a true secret — an app with package
- * visibility to us could read it — so this is a weaker anchor than peercred. It
- * is bound to 127.0.0.1 and the high-value payloads are E2E-encrypted; this is a
- * deliberate, isolated trade for cross-profile reachability.
- *
- * Each proof covers a role label plus both nonces, so a proof obtained from one
- * side (or one connection) can never be replayed as the other side's proof.
+ * The signing certificate is public. This detects mismatched builds, but
+ * any local app with loopback access can derive the same key. Direction
+ * labels distinguish client and server proofs. They do not bind the port,
+ * authenticate the Android caller or protect subsequent frames.
  *
  * Wire (fixed-size, big nonce/proof):
  *   C→S  clientNonce[16]

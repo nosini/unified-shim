@@ -12,10 +12,13 @@ more) Android profiles, behaves differently per profile:
   inward over a localhost socket.
 
 The instances talk over **TCP loopback** (default `127.0.0.1:28472`) across the
-device's shared network namespace, authenticated by a mutual HMAC handshake keyed
-by the app's signing certificate. Two distributor profiles share the loopback
-netns, so each auto-assigns a **distinct port** by walking a small default range —
-no configuration anywhere (see [Port auto-discovery](#port-auto-discovery)).
+device's shared network namespace. Each distributor automatically selects a
+[distinct port](#port-auto-discovery).
+
+> **Trust requirement.** Any app that can reach the bridge can impersonate
+> either side. Use UnifiedShim only where those apps are trusted. Web Push
+> encryption protects the payload but leaves registration and delivery exposed.
+> See [Bridge protocol](#bridge-protocol).
 
 > Abstract-namespace unix sockets were the first choice but are **SELinux-blocked
 > cross-profile** (the MLS category pair encodes the userId, so `untrusted_app` in
@@ -52,8 +55,9 @@ OwnerPushReceiver (our connector, woken on demand)    DistributorController
   the ntfy app's UnifiedPush broadcasts (and by the user opening the app), opens a
   short-lived socket connection, does its business, and closes. It reconciles the
   learned distributor ports **plus the default scan range**, one session per port
-  sequentially under a single lock, and routes every token to the port whose
-  snapshot it appeared in. A [nudge listener](#port-auto-discovery) also runs while
+  in sequence. Sessions on the same port share a lock. A push to a different
+  port can proceed during a sweep. Overlapping sweep requests share a follow-up
+  pass. A [nudge listener](#port-auto-discovery) also runs while
   the owner app is open (and, optionally, always-on via
   [auto-provision](#auto-provision-optional)) so a distributor's announce lands
   immediately.
@@ -64,9 +68,8 @@ OwnerPushReceiver (our connector, woken on demand)    DistributorController
 - **Components are role-gated at startup** (`App.onCreate` →
   `setComponentEnabledSetting`): the distributor stack (`RegisterReceiver`,
   `LinkActivity`, `DistributorService`) is disabled in the owner profile and the
-  connector (`OwnerPushReceiver`) in every distributor profile. So the
-  wrong-profile stack can't be triggered — e.g. a stray `REGISTER` can't start a
-  second listener that contends for the bridge port in the owner profile.
+  connector (`OwnerPushReceiver`) in every distributor profile. Before first
+  launch, Android can still resolve the manifest defaults.
 
 ---
 
@@ -97,9 +100,13 @@ OwnerPushReceiver (our connector, woken on demand)    DistributorController
 2. ntfy.sh → the **ntfy app** over its websocket → ntfy app broadcasts `MESSAGE`
    to our `OwnerPushReceiver`, which wakes the owner shim. The instance id is the
    private token.
-3. `OwnerBridge` opens the socket and sends `PUSH{token, payload}` (raw bytes).
-4. Private acks (`PUSH_ACK`), looks up `token → app`, broadcasts `MESSAGE` to
-   the app, which decrypts with its own key.
+3. `OwnerBridge` queues the raw bytes, then sends `PUSH` with the message ID
+   and token when the distributor lists that token as active.
+4. The distributor looks up the app, requests foreground importance for five
+   seconds if the connector supports it, broadcasts `MESSAGE`, records the ID,
+   then sends `PUSH_ACK`. This confirms dispatch, not processing by the app.
+   Duplicates, oversized messages and messages for unknown tokens are
+   acknowledged without a broadcast.
 
 **Unregister** — private drops the reg and remembers the token in a `deprovision`
 set; on the next owner connection the owner calls `UnifiedPush.unregisterApp` on
@@ -112,11 +119,15 @@ the ntfy app and confirms with `DEPROVISIONED`.
 TCP loopback `127.0.0.1:<port>` (default `Config.BRIDGE_PORT` = 28472; each
 distributor profile auto-assigns its own port — see
 [Port auto-discovery](#port-auto-discovery)).
-Before the framed protocol runs, a mutual challenge-response (`transport/Auth.kt`)
-proves both ends possess a key derived from the app's signing certificate — both
-profiles are the same signed APK. This replaces `SO_PEERCRED` (TCP has no peer
-credential). It's a weaker anchor than peercred (the cert isn't truly secret), a
-deliberate trade for cross-profile reachability; payloads are E2E-encrypted anyway.
+
+The HMAC handshake in `transport/Auth.kt` uses the public signing certificate.
+It detects mismatched builds but cannot establish app identity. Frames after
+the handshake have no channel encryption or integrity protection. An app with
+loopback access can read registration tokens and ntfy capability URLs, replace
+endpoints, inject messages, unregister apps or acknowledge pushes without
+delivering them. The profile ID protects against accidental port reuse only.
+Android 17 restricts access across profiles. Apps in the same profile can
+still reach the listener.
 
 Frame: `[int32 length][byte type][body]`. Control/handshake bodies are UTF-8 JSON;
 `PUSH` is binary (byte-exact for aes128gcm payloads). See `transport/protocol/`.
@@ -127,6 +138,7 @@ Frame: `[int32 length][byte type][body]`. Control/handshake bodies are UTF-8 JSO
 | `REGISTRATIONS` 0x10 | priv→owner (on connect) | JSON `{profileId, active:[token…], deprovision:[token…]}` |
 | `ENDPOINT` 0x11 | owner→priv | JSON `{token, endpoint}` |
 | `DEPROVISIONED` 0x12 | owner→priv | JSON `{token}` |
+| `REGISTRATION_FAILED` 0x13 | owner→priv | JSON `{token, reason}` |
 | `PUSH` 0x20 | owner→priv | `[int64 msgId][int16 tokenLen][token][payload]` |
 | `PUSH_ACK` 0x21 | priv→owner | JSON `{msgId}` |
 | `NUDGE` 0x30 | priv→owner | JSON `{port}` — flows on the **owner's** [nudge listener](#port-auto-discovery) (not the distributor listener); the sender's own auto-assigned bridge port |
@@ -207,12 +219,10 @@ starts on the first acquire and stops on the last release, in any overlap order.
 
 How it works: the listener binds its own loopback port. When a distributor binds
 (announce-on-bind) or a registration changes, the distributor opens a one-shot
-authenticated connection to that port and sends a `NUDGE` frame carrying its own
-auto-assigned bridge port. The nudge fires **only** on a successful bind, a
-registration state change (when no owner link is live), and the
-`RegisterReceiver` FGS-start-failure catch — **never** in response to
-owner-initiated traffic, so there's no feedback loop. A dead or disabled listener is
-indistinguishable from manual mode (every nudge is best-effort and swallowed).
+connection to that port and sends a `NUDGE` with its bridge port. During a live
+session, registration changes share one nudge when the link closes. A failed
+service start sends no nudge. If the listener is unavailable, the next manual
+sync can pick up the changes.
 
 The owner **auto-learns distributor ports**: a nudged port (or one discovered by the
 [scan fallback](#port-auto-discovery)) is added to the learned set once the owner
@@ -254,10 +264,10 @@ eu.nosini.unifiedshim
 │   └── loopback/  LoopbackServer (candidate-walking bind), LoopbackClient (owner one-shot)
 ├── distributor/   (distributor role) RegisterReceiver, LinkActivity, DistributorService,
 │                   DistributorController, EndpointStore, AppMessenger, UnifiedPush, OwnerNudger
-├── owner/         (owner role) OwnerPushReceiver (UP connector), OwnerBridge, OwnerStore,
+├── owner/         (owner role) OwnerPushReceiver (UP connector), OwnerBridge, OwnerStore, PushOutbox,
 │                   NudgeListener (holder-based nudge listener),
 │                   OwnerListenerService (optional always-on FGS holder)
-├── boot/          BootReceiver (starts the distributor FGS; owner FGS only if auto-provision on)
+├── boot/          BootReceiver (boot broadcasts skip Private Space; see setup below)
 └── ui/            MainActivity (status + role config + distributor picker + manual sync)
 ```
 
@@ -265,8 +275,8 @@ eu.nosini.unifiedshim
 
 ## Build & install
 
-GitHub Actions builds a signed release APK on every push to `main` (download it
-from the run's artifacts) and publishes it as a GitHub release for `v*` tags. The
+GitHub Actions builds an APK on every push to `main` and signs it when the
+signing secrets are configured. Publishing a `v*` tag requires signing. The
 tag must match `versionName` and still point to the built commit at publication.
 Only new releases and empty drafts are eligible. Hyphenated versions are
 prereleases, and older maintenance versions keep the latest stable release in place.
@@ -283,8 +293,9 @@ and forks build unsigned.
 
 The build job uploads `unified-shim-$version-unsigned.apk`. A separate job with
 no checkout or Gradle cache signs the APK and uploads `unified-shim-$version.apk`
-when signing is enabled. Non-tag builds also add the short
-commit hash (artifact `unified-shim-0.5.0-abc1234`).
+when signing is enabled. Non-tag builds include the short commit hash, for
+example `unified-shim-0.6.0-abc1234.apk` and
+`unified-shim-0.6.0-unsigned-abc1234.apk`.
 
 To build locally (Gradle 8.14.2 / AGP 8.7.3 / Kotlin 2.1.0), point `sdk.dir` in
 `local.properties` or `ANDROID_HOME` at an Android SDK and put the signing details
@@ -315,6 +326,11 @@ is keyed by the signing certificate, so a debug-signed and a release-signed copy
 won't pair. Switching signing (e.g. from an earlier debug install) requires an
 **uninstall first** in each profile (`adb uninstall [--user N] eu.nosini.unifiedshim`),
 since Android won't update across different signers.
+
+### Upgrading from 0.5.0
+
+Update every profile together. Version 0.6.0 uses bridge protocol v3 and a
+different handshake. A profile still on 0.5.0 cannot connect to the updated app.
 
 ### Upgrading from 0.4.x (`com.tigerlake.unifiedshim`)
 
