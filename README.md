@@ -289,27 +289,19 @@ eu.nosini.unifiedshim
 
 ## Build & install
 
-GitHub Actions builds an APK on every push to `main` and signs it when the
-signing secrets are configured. Publishing a `v*` tag requires signing. The
-tag must match `versionName` and still point to the built commit at publication.
-Only new releases and empty drafts are eligible. Hyphenated versions are
-prereleases, and older maintenance versions keep the latest stable release in place.
-The workflow needs two repository secrets:
+Install the APK from the
+[releases](https://github.com/nosini/unified-shim/releases) in every profile.
+Releases with a `SHA256SUMS` file can be
+[verified with OpenSSL](docs/releases.md#verifying-a-download) and have a build
+provenance attestation, which the GitHub CLI checks:
 
-- `SIGNING_KEYSTORE_BASE64` — the keystore, base64-encoded (`base64 -w0 release.jks`)
-- `SIGNING_STORE_PASSWORD` — its password (PKCS12, so it's also the key password)
+```bash
+gh attestation verify unified-shim-VERSION.apk --repo nosini/unified-shim \
+  --signer-workflow nosini/unified-shim/.github/workflows/sign.yml \
+  --source-ref refs/tags/vVERSION --deny-self-hosted-runners
+```
 
-The key alias is `unifiedshim`. It also needs a repository variable,
-`SIGNING_CERT_SHA256` — the SHA-256 of the signing certificate, printed by
-`keytool -list -v` or `apksigner verify --print-certs`, which the workflow checks
-against the built APK. Only `main` and `v*` tag builds are signed; other branches
-and forks build unsigned.
-
-The build job uploads `unified-shim-$version-unsigned.apk`. A separate job with
-no checkout or Gradle cache signs the APK and uploads `unified-shim-$version.apk`
-when signing is enabled. Non-tag builds include the short commit hash, for
-example `unified-shim-0.6.0-abc1234.apk` and
-`unified-shim-0.6.0-unsigned-abc1234.apk`.
+[Releases](docs/releases.md) also covers the GitHub workflows and signing keys.
 
 To build locally (Gradle 8.14.2 / AGP 8.7.3 / Kotlin 2.1.0), point `sdk.dir` in
 `local.properties` or `ANDROID_HOME` at an Android SDK and put the signing details
@@ -323,7 +315,7 @@ keyAlias=unifiedshim
 
 Without `keystore.properties`, `assembleRelease` writes
 `app/build/outputs/apk/release/app-release-unsigned.apk`, which can't be installed
-as is — install the signed APK from CI, or add the file above. An incomplete
+as is — install the APK from a release, or add the file above. An incomplete
 `keystore.properties` (missing password or alias, or a `storeFile` that doesn't
 exist) fails the build with a clear error.
 

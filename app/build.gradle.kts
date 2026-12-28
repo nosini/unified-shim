@@ -33,11 +33,11 @@ android {
         // Self-signed key for sideloading. Both profiles must run the same
         // release-signed APK — the cross-profile auth handshake includes the
         // signing certificate, so debug- and release-signed copies won't pair.
-        // CI passes the key through SIGNING_* environment variables; local builds
-        // read the gitignored keystore.properties, with environment variables
-        // taking precedence. With no storeFile at all, the release APK is left
-        // unsigned. Once a storeFile is given, the remaining values and the file
-        // itself are required, and a missing one fails the build.
+        // CI builds the APK unsigned and signs it in a separate job. Local builds
+        // read the gitignored keystore.properties, with SIGNING_* environment
+        // variables taking precedence. With no storeFile at all, the release APK
+        // is left unsigned. Once a storeFile is given, the remaining values and
+        // the file itself are required, and a missing one fails the build.
         val storeFile = signingValue("storeFile", "SIGNING_STORE_FILE")
         if (storeFile != null) {
             val file = rootProject.file(storeFile)
